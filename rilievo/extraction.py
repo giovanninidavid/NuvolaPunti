@@ -1,0 +1,314 @@
+"""Estrazione di vani, muri e aperture di un piano dalla nuvola (già orientata)."""
+import numpy as np
+from scipy import ndimage as nd
+from skimage.segmentation import watershed
+from shapely.geometry import Polygon, LineString, Point, box
+from shapely.ops import unary_union
+
+from .geometry import Grid, orthogonalize, snap_polygons, iter_polys, largest
+
+R = 0.02  # risoluzione raster di lavoro (m)
+
+
+def _clean(g, min_area=0.02):
+    return unary_union([x for x in iter_polys(g) if x.area > min_area])
+
+
+def extract_storey(p, level, top, prm, log=print):
+    zf = level["floor"]
+    zc_nom = level["ceiling"]
+    m = (p[:, 2] > zf - 0.3) & (p[:, 2] < top)
+    P = p[m]
+    if len(P) < 1000:
+        raise ValueError("Troppo pochi punti nel piano.")
+    lo = P[:, :2].min(0) - 0.5
+    hi = P[:, :2].max(0) + 0.5
+    G = Grid(lo[0], lo[1], hi[0], hi[1], R)
+    z = P[:, 2]
+
+    # --- 1. soffitti: celle con superficie orizzontale alta ---
+    # fascia dei soffitti: da (soffitto nominale - tolleranza) in su; esclude la sommità degli arredi alti
+    up = (z > max(zf + 1.9, zc_nom - prm.get("ceil_band", 0.40))) & (z < top)
+    Q = P[up]
+    zmax = G.reduce(Q[:, :2], Q[:, 2], np.maximum, -np.inf)
+    cnt = G.count(Q[:, :2])
+    # cella "soffitto" se la maggior parte dei punti sta entro 4 cm dal punto più alto
+    # (le pareti hanno punti distribuiti in altezza, i soffitti no)
+    qi, qj, qok = G.ij(Q[:, :2])
+    top_pts = Q[:, 2] > zmax[qj.clip(0, G.H - 1), qi.clip(0, G.W - 1)] - 0.04
+    ctop = G.count(Q[qok & top_pts][:, :2])
+    horiz = (ctop >= 2) & (ctop >= 0.6 * cnt)
+    zceil = np.where(horiz, zmax, np.nan)
+
+    fb0 = (z > zf - 0.08) & (z < zf + 0.06)
+    floor0 = nd.binary_dilation(G.count(P[fb0][:, :2]) >= 1, iterations=2)
+
+    # --- 2. vani: regioni coperte da soffitto, separate da muri e strozzature (porte) ---
+    mk = nd.binary_closing(horiz, iterations=1)
+    mk = nd.binary_opening(mk, structure=np.ones((7, 7)))
+    mk = nd.binary_fill_holes(mk)
+    dist = nd.distance_transform_edt(mk) * R
+    seeds, ns = nd.label(dist > prm["door_split"] / 2)
+    lab = watershed(-dist, seeds, mask=mk)
+    rooms = []
+    for k in range(1, ns + 1):
+        r = nd.binary_opening(lab == k, structure=np.ones((9, 9)))
+        if r.sum() * R * R < prm["min_room_area"]:
+            continue
+        for poly, msk in G.polygons(r, min_area=prm["min_room_area"]):
+            op = orthogonalize(poly)
+            hz = zceil[msk & np.isfinite(zceil)]
+            h = float(np.median(hz) - zf) if len(hz) else zc_nom - zf
+            # un vano reale ha il pavimento visibile alla quota del piano (scarta tettoie, cornicioni, rumore)
+            sup = (floor0 & msk).sum() / max(msk.sum(), 1)
+            if sup < prm.get("floor_support", 0.15):
+                continue
+            rooms.append(dict(poly=op, h=h, outdoor=False))
+    if not rooms:
+        raise ValueError("Nessun vano riconosciuto: la nuvola contiene i soffitti?")
+    log(f"  vani riconosciuti: {len(rooms)}")
+
+    # --- 3. spazi esterni coperti (logge, portici): pavimento visibile oltre il soffitto ---
+    fb = (z > zf - 0.08) & (z < zf + 0.06)
+    floor = nd.binary_closing(G.count(P[fb][:, :2]) >= 2, iterations=1)
+    U = unary_union([r["poly"] for r in rooms])
+    ceilm = G.raster(U)
+    near = G.raster(U.buffer(0.45, join_style=2))
+    ext = floor & near & ~ceilm
+    L = int(1.2 / R)
+    # striscia larga almeno 20 cm e lunga almeno 1,2 m (esclude i bordi di pavimento sotto i soffitti)
+    ext = nd.binary_opening(ext, structure=np.ones((10, 10)))
+    ext = nd.binary_opening(ext, structure=np.ones((1, L))) | nd.binary_opening(ext, structure=np.ones((L, 1)))
+    for r in rooms:
+        rm = G.raster(r["poly"].buffer(0.02, join_style=2))
+        lb, _ = nd.label(ext | rm)
+        ids = set(np.unique(lb[rm])) - {0}
+        add = np.isin(lb, list(ids)) & ext
+        r["outdoor"] = bool(add.sum() * R * R > 0.5)
+        if r["outdoor"]:
+            Pp = unary_union([r["poly"]] + [q.buffer(0.01) for q, _ in G.polygons(add)])
+            r["poly"] = orthogonalize(largest(Pp).simplify(0.03))
+
+    # --- 4. allineamento delle facce dei muri tra vani adiacenti ---
+    polys = snap_polygons([r["poly"] for r in rooms])
+    for r, Pq in zip(rooms, polys):
+        r["poly"] = Pq
+        r["area"] = Pq.area
+
+    # --- 5. muri: spazio tra i vani (misurato) + perimetro presunto ---
+    D = prm["max_wall"] / 2
+    U = unary_union([r["poly"] for r in rooms])
+    Ui = unary_union([r["poly"] for r in rooms if not r["outdoor"]])
+    Uo = unary_union([r["poly"] for r in rooms if r["outdoor"]]) if any(r["outdoor"] for r in rooms) else Polygon()
+    env = U.buffer(D, join_style=2).buffer(-D, join_style=2)
+    known = env.difference(U)
+    envi = Ui.buffer(D, join_style=2).buffer(-D, join_style=2)
+    assumed = envi.buffer(prm["ext_wall"], join_style=2).difference(env).difference(Uo.buffer(0.05, join_style=2))
+    assumed = assumed.buffer(-0.05, join_style=2).buffer(0.05, join_style=2)
+    known = _clean(known.buffer(-0.01, join_style=2).buffer(0.01, join_style=2))
+    assumed = _clean(assumed)
+    allw = unary_union([known, assumed])
+
+    # nomi
+    ind = sorted([r for r in rooms if not r["outdoor"]], key=lambda r: (-round(r["poly"].centroid.y), r["poly"].centroid.x))
+    for k, r in enumerate(ind, 1):
+        r["name"] = f"Vano {k:02d}"
+    for k, r in enumerate(sorted([r for r in rooms if r["outdoor"]], key=lambda r: r["poly"].centroid.x), 1):
+        r["name"] = f"Esterno coperto {k}"
+    for r in rooms:
+        r["stair"] = r["h"] > (zc_nom - zf) + 0.35
+        if r["stair"]:
+            r["name"] += " (vano scala/doppia altezza)"
+
+    # --- 6. aperture ---
+    def wall_span(cx, cy, horiz):
+        Ln = LineString([(cx, cy - 1), (cx, cy + 1)]) if horiz else LineString([(cx - 1, cy), (cx + 1, cy)])
+        g = Ln.intersection(allw)
+        segs = [s for s in (g.geoms if hasattr(g, "geoms") else [g]) if not s.is_empty and s.length > 0.03]
+        if not segs:
+            return None
+        c = Point(cx, cy)
+        s = min(segs, key=lambda s: s.distance(c))
+        if s.distance(c) > 0.25:
+            return None
+        xs, ys = s.xy
+        return (min(ys), max(ys)) if horiz else (min(xs), max(xs))
+
+    outd = [r for r in rooms if r["outdoor"]]
+    wm = G.raster(allw.buffer(-0.025, join_style=2))
+
+    def stats(z0, z1):
+        Q = P[(z > zf + z0) & (z < zf + z1)]
+        c_ = G.count(Q[:, :2])
+        mn = G.reduce(Q[:, :2], Q[:, 2], np.minimum, np.inf)
+        mx = G.reduce(Q[:, :2], Q[:, 2], np.maximum, -np.inf)
+        return c_, mn, mx
+
+    cf, _, _ = stats(-0.06, 0.05)
+    door_c = wm & (cf >= 2)
+    cs, mn, mx = stats(0.25, 1.4)
+    sill_c = wm & (cs >= 3) & ((mx - mn) < 0.05)
+    cl, mnl, mxl = stats(1.9, min(2.55, zc_nom - zf - 0.1))
+    lint_c = wm & (cl >= 3) & ((mxl - mnl) < 0.05)
+
+    cands = []
+    for mask, kind in ((door_c, "porta"), (sill_c, "finestra")):
+        mask = nd.binary_closing(mask, structure=np.ones((7, 7))) & wm
+        lb, n = nd.label(mask)
+        for k in range(1, n + 1):
+            jj, ii = np.nonzero(lb == k)
+            xa, xb = G.x0 + ii.min() * R, G.x0 + (ii.max() + 1) * R
+            ya, yb = G.y0 + jj.min() * R, G.y0 + (jj.max() + 1) * R
+            w = max(xb - xa, yb - ya)
+            if w < 0.45 or w > 3.0:
+                continue
+            o = dict(kind=kind, bbox=(xa, ya, xb, yb), width=w)
+            if kind == "finestra":
+                v = mn[lb == k]
+                o["sill"] = float(np.median(v[np.isfinite(v)]) - zf)
+            lm = lint_c & nd.binary_dilation(lb == k, iterations=3)
+            o["head"] = float(np.median(mnl[lm]) - zf) if lm.sum() > 3 else None
+            cands.append(o)
+    doors_bb = [box(*o["bbox"]).buffer(0.05) for o in cands if o["kind"] == "porta"]
+    cands = [o for o in cands if o["kind"] == "porta" or not any(box(*o["bbox"]).intersects(d) for d in doors_bb)]
+
+    openings = []
+    for o in cands:
+        xa, ya, xb, yb = o["bbox"]
+        horiz = (xb - xa) >= (yb - ya)
+        w = o["width"]
+        if o["kind"] == "porta" and not (0.6 <= w <= 2.7):
+            continue
+        if o["kind"] == "finestra" and not (0.45 <= w <= 2.6):
+            continue
+        sp = wall_span((xa + xb) / 2, (ya + yb) / 2, horiz)
+        if sp is None:
+            continue
+        rect = box(xa, sp[0], xb, sp[1]) if horiz else box(sp[0], ya, sp[1], yb)
+        to_out = any(rect.buffer(0.05).intersects(r["poly"]) for r in outd)
+        on_ext = to_out or rect.buffer(0.05).intersects(assumed)
+        kind = o["kind"]
+        if kind == "finestra" and not on_ext:
+            continue
+        if kind == "porta" and to_out:
+            kind = "portafinestra"
+        head = o["head"] or (2.10 if kind != "finestra" else 2.20)
+        sill = 0.0 if kind != "finestra" else max(0.0, o.get("sill", 0.9))
+        openings.append(dict(kind=kind, rect=rect, horiz=horiz, width=round(w, 2), head=round(head, 2),
+                             sill=round(sill, 2), source="interno"))
+
+    # aperture lette sulla facciata vista dagli spazi esterni (più affidabili)
+    fac = _facade_openings(P, zf, rooms, allw, wall_span)
+    openings = [o for o in openings if not any(o["rect"].buffer(0.06).intersects(r["poly"]) for r in outd)] + fac
+    openings.sort(key=lambda o: -o["rect"].area)
+    final = []
+    for o in openings:
+        if not any(o["rect"].intersects(f["rect"]) for f in final):
+            final.append(o)
+    openings = final
+
+    # passaggi: vani a contatto senza muro (porte senza architrave rilevato)
+    passages = []
+    for i in range(len(rooms)):
+        for j in range(i + 1, len(rooms)):
+            a, b = rooms[i]["poly"], rooms[j]["poly"]
+            g = a.buffer(0.12, join_style=2).intersection(b.buffer(0.12, join_style=2))
+            if g.is_empty or g.area < 0.01:
+                continue
+            g = g.difference(allw)
+            for gg in iter_polys(g):
+                bx = gg.bounds
+                w = max(bx[2] - bx[0], bx[3] - bx[1])
+                if w < 0.5:
+                    continue
+                passages.append(dict(rect=box(*bx), horiz=(bx[2] - bx[0]) >= (bx[3] - bx[1]), width=round(w, 2),
+                                     rooms=(rooms[i]["name"], rooms[j]["name"])))
+    log(f"  aperture: {len(openings)}  passaggi: {len(passages)}")
+    hmax = float(np.median([r["h"] for r in rooms if not r["outdoor"] and not r["stair"]] or [zc_nom - zf]))
+    return dict(floor=zf, h=hmax, rooms=rooms, walls=known, assumed=assumed, allw=allw,
+                openings=openings, passages=passages, grid=(G.x0, G.y0, G.W, G.H))
+
+
+def _facade_openings(P, zf, rooms, allw, wall_span):
+    """Aperture ricavate dai 'buchi' nel piano di facciata visto da logge/portici."""
+    res = []
+    Ui = unary_union([r["poly"] for r in rooms if not r["outdoor"]])
+    if Ui.is_empty:
+        return res
+    cen = Ui.centroid
+    for lg in [r for r in rooms if r["outdoor"]]:
+        bx = lg["poly"].bounds
+        vert = (bx[3] - bx[1]) > (bx[2] - bx[0])
+        ax_ = 0 if vert else 1
+        ucol = 1 - ax_
+        lo_, hi_ = (bx[0], bx[2]) if vert else (bx[1], bx[3])
+        ulo, uhi = (bx[1], bx[3]) if vert else (bx[0], bx[2])
+        cc_ = cen.x if vert else cen.y
+        edge = hi_ if abs(hi_ - cc_) < abs(lo_ - cc_) else lo_
+        sel = (P[:, ucol] > ulo + 0.2) & (P[:, ucol] < uhi - 0.2) & (P[:, 2] > zf + 0.3) & (P[:, 2] < zf + 2.4)
+        rng = (edge - 0.5, edge + 0.2) if edge == hi_ else (edge - 0.2, edge + 0.5)
+        v = P[sel & (P[:, ax_] > rng[0]) & (P[:, ax_] < rng[1]), ax_]
+        if len(v) < 200:
+            continue
+        h_, e_ = np.histogram(v, bins=np.arange(rng[0], rng[1] + 1e-6, 0.02))
+        pk = [k for k in range(len(h_)) if h_[k] >= 0.3 * h_.max()]
+        k = min(pk) if edge == hi_ else max(pk)
+        face = (e_[k] + e_[k + 1]) / 2
+        m = (np.abs(P[:, ax_] - face) < 0.08) & (P[:, ucol] > ulo + 0.1) & (P[:, ucol] < uhi - 0.1)
+        q = P[m]
+        u = np.arange(ulo, uhi, R)
+        zb = np.arange(0, 2.6, R)
+        g = np.zeros((len(zb), len(u)), bool)
+        i = ((q[:, ucol] - ulo) / R).astype(int)
+        j = ((q[:, 2] - zf) / R).astype(int)
+        ok = (j >= 0) & (j < len(zb)) & (i >= 0) & (i < len(u))
+        g[j[ok], i[ok]] = True
+        mid = g[(zb > 1.0) & (zb < 1.8)].mean(0)
+        low = g[(zb > 0.2) & (zb < 0.7)].mean(0)
+
+        def runs(mask, minw):
+            out, s = [], None
+            for kk, hh in enumerate(np.r_[mask, False]):
+                if hh and s is None:
+                    s = kk
+                if not hh and s is not None:
+                    if (kk - s) * R >= minw:
+                        out.append((s, kk))
+                    s = None
+            return out
+
+        for a, b in runs(mid < 0.35, 0.45):
+            sub_low = low[a:b] > 0.5
+            parts, s, cur = [], a, sub_low[0]
+            for kk in range(a, b + 1):
+                vv = sub_low[kk - a] if kk < b else None
+                if vv != cur:
+                    if (kk - s) * R >= 0.4:
+                        parts.append((s, kk, cur))
+                    s, cur = kk, vv
+            if not parts or len(parts) == 1 or any((e2 - s2) * R < 0.6 for s2, e2, _ in parts):
+                parts = [(a, b, bool(sub_low.mean() > 0.5))]
+            for s_, e2, isw in parts:
+                col = g[:, s_ + 2:max(s_ + 3, e2 - 2)]
+                frac = col.mean(1)
+                zs = zb[(zb > 1.8) & (frac > 0.6)]
+                head = float(zs.min()) if len(zs) else 2.2
+                zl = zb[(zb < 1.2) & (frac > 0.6)]
+                sill = float(zl.max() + R) if (isw and len(zl)) else 0.0
+                isw = isw and sill >= 0.3
+                sill = sill if isw else 0.0
+                ua, ub = u[s_], u[min(e2, len(u) - 1)]
+                c_ = (ua + ub) / 2
+                if vert:
+                    sp = wall_span(face + (0.1 if face < cen.x else -0.1), c_, False)
+                    if sp is None:
+                        continue
+                    rect, horiz = box(sp[0], ua, sp[1], ub), False
+                else:
+                    sp = wall_span(c_, face + (0.1 if face < cen.y else -0.1), True)
+                    if sp is None:
+                        continue
+                    rect, horiz = box(ua, sp[0], ub, sp[1]), True
+                res.append(dict(kind="finestra" if isw else "portafinestra", rect=rect, horiz=horiz,
+                                width=round(ub - ua, 2), head=round(head, 2), sill=round(sill, 2), source="facciata"))
+    return res

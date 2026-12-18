@@ -1,0 +1,239 @@
+"""Flusso completo: lettura -> analisi -> estrazione piani -> disegni DXF / IFC."""
+import datetime
+import os
+import time
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+from . import __version__
+from .io_cloud import load_cloud
+from .analysis import robust_crop, dominant_angle, refine_angle, rotate_xy, detect_levels
+from .extraction import extract_storey
+from .dxf_out import (load_layers, write_plan, write_section, write_facades, auto_sections, ortho_image)
+from .ifc_out import write_ifc
+from .geometry import iter_polys
+
+def _font(size):
+    cands = ["/System/Library/Fonts/Supplemental/Arial.ttf", "/Library/Fonts/Arial.ttf", "C:/Windows/Fonts/arial.ttf",
+             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
+    try:
+        import matplotlib
+        cands.append(os.path.join(os.path.dirname(matplotlib.__file__), "mpl-data", "fonts", "ttf", "DejaVuSans.ttf"))
+    except ImportError:
+        pass
+    for c in cands:
+        if os.path.exists(c):
+            return ImageFont.truetype(c, size)
+    return ImageFont.load_default()
+
+
+DEFAULTS = dict(
+    voxel=0.01,            # sfoltimento della nuvola (m)
+    scala=100,             # scala di rappresentazione (100 o 50)
+    quota_taglio=1.20,     # altezza del piano di taglio della pianta dal pavimento (m)
+    muro_esterno=0.35,     # spessore presunto dei muri perimetrali non rilevati (m)
+    solaio=0.30,           # spessore presunto dei solai non rilevati (m)
+    muro_max=0.80,         # spessore massimo di un muro tra due vani (m)
+    porta_min=0.80,        # larghezza sotto cui una strozzatura separa due vani (m)
+    vano_min=0.80,         # superficie minima di un vano (m²)
+    tolleranza_soffitto=0.40,
+    allinea=True,          # raddrizza i muri sugli assi
+    coordinate_originali=True,  # riporta i disegni nel sistema della nuvola
+)
+
+
+class Project:
+    def __init__(self, log=print, progress=lambda f, msg="": None):
+        self.log = log
+        self.progress = progress
+        self.prm = dict(DEFAULTS)
+        self.pts = None
+        self.rgb = None
+        self.info = {}
+        self.angle = 0.0
+        self.levels = []
+        self.storeys = []
+        self.sections = []
+        self.path = None
+
+    # ---------- 1. lettura e analisi ----------
+    def load(self, path, voxel=None):
+        self.path = path
+        v = voxel or self.prm["voxel"]
+        t = time.time()
+        self.log(f"Lettura di {os.path.basename(path)} (sfoltimento {v * 100:.1f} cm)...")
+        p, c, info = load_cloud(path, v, progress=lambda f: self.progress(0.05 + 0.45 * f, "Lettura nuvola"))
+        self.log(f"  punti letti: {info['punti_letti']:,}  dopo sfoltimento: {info['punti_dopo_sfoltimento']:,}  colore: {'sì' if info['colore'] else 'no'}".replace(",", "."))
+        self.progress(0.52, "Pulizia")
+        p, c = robust_crop(p, c)
+        info["punti_utili"] = int(len(p))
+        info["tempo_lettura_s"] = round(time.time() - t, 1)
+        self.raw_pts, self.rgb, self.info = p, c, info
+
+    def analyze(self, levels=None):
+        p = self.raw_pts
+        self.progress(0.56, "Rilevamento piani")
+        self.levels = levels or detect_levels(p)[0]
+        for i, L in enumerate(self.levels):
+            self.log(f"  piano {i}: pavimento {L['floor']:+.2f}  soffitto {L['ceiling']:+.2f}  (h {L['ceiling'] - L['floor']:.2f})")
+        self.progress(0.6, "Orientamento muri")
+        L0 = self.levels[0]
+        self.angle = 0.0
+        if self.prm["allinea"]:
+            a = dominant_angle(p, L0["floor"] + 1.0, L0["floor"] + 1.6)
+            a = refine_angle(p, L0["floor"] + 0.5, L0["floor"] + 2.0, a)
+            self.angle = 0.0 if abs(a) < 0.02 else a
+        self.log(f"  rotazione dei muri rispetto agli assi: {self.angle:.2f}°")
+        self.pts = rotate_xy(p, -self.angle)
+        self.extract()
+
+    def extract(self):
+        prm = dict(door_split=self.prm["porta_min"], min_room_area=self.prm["vano_min"], max_wall=self.prm["muro_max"],
+                   ext_wall=self.prm["muro_esterno"], ceil_band=self.prm["tolleranza_soffitto"])
+        self.storeys = []
+        n = len(self.levels)
+        for i, L in enumerate(self.levels):
+            self.progress(0.62 + 0.3 * i / n, f"Estrazione piano {i}")
+            top = self.levels[i + 1]["floor"] - 0.05 if i + 1 < n else L["ceiling"] + 4.0
+            self.log(f"Piano {i}:")
+            try:
+                S = extract_storey(self.pts, L, top, prm, log=self.log)
+                S["index"] = i
+                self.storeys.append(S)
+            except ValueError as e:
+                self.log(f"  piano {i} saltato: {e}")
+        if not self.storeys:
+            raise RuntimeError("Nessun piano estratto. Controllare le quote di pavimento e soffitto.")
+        if not self.sections:
+            self.sections = auto_sections(self.storeys)
+        self.progress(0.95, "Anteprima")
+
+    # ---------- 2. anteprima per l'interfaccia ----------
+    def preview(self, out_png, storey=0, max_px=1600):
+        S = self.storeys[storey]
+        from shapely.ops import unary_union
+        env = unary_union([s["allw"] for s in self.storeys] + [r["poly"] for s in self.storeys for r in s["rooms"]])
+        bx = env.bounds
+        x0, y0, x1, y1 = bx[0] - 1.5, bx[1] - 1.5, bx[2] + 1.5, bx[3] + 1.5
+        res = max(0.01, max(x1 - x0, y1 - y0) / max_px)
+        zf = S["floor"]
+        m = (self.pts[:, 2] > zf - 0.1) & (self.pts[:, 2] < zf + min(2.3, S["h"] - 0.3))
+        img, Wp, Hp = ortho_image(self.pts[m, 0], self.pts[m, 1], -self.pts[m, 2], None if self.rgb is None else self.rgb[m],
+                                  res, x0, x1, y0, y1)
+        im = Image.fromarray(img).convert("RGB")
+        im = Image.blend(im, Image.new("RGB", im.size, "white"), 0.45)
+        dr = ImageDraw.Draw(im, "RGBA")
+        tp = lambda x, y: ((x - x0) / res, (y1 - y) / res)
+        def fill(geom, rgba):
+            # riempimento che rispetta i fori (vani racchiusi dai muri)
+            mk = Image.new("L", im.size, 0)
+            md = ImageDraw.Draw(mk)
+            for g in iter_polys(geom):
+                md.polygon([tp(*c) for c in g.exterior.coords], fill=rgba[3])
+                for h in g.interiors:
+                    md.polygon([tp(*c) for c in h.coords], fill=0)
+            im.paste(Image.new("RGB", im.size, rgba[:3]), (0, 0), mk)
+        fill(S["walls"], (60, 60, 60, 230))
+        fill(S["assumed"], (245, 150, 40, 170))
+        dr = ImageDraw.Draw(im, "RGBA")
+        for r in S["rooms"]:
+            dr.line([tp(*c) for c in r["poly"].exterior.coords], fill=(0, 150, 60, 255) if r["outdoor"] else (30, 80, 220, 255), width=2)
+        for o in S["openings"]:
+            xa, ya, xb, yb = o["rect"].bounds
+            col = (0, 170, 220, 220) if o["kind"] == "finestra" else (220, 40, 40, 220)
+            dr.rectangle([tp(xa, yb), tp(xb, ya)], fill=col)
+        font = _font(14)
+        for r in S["rooms"]:
+            c = r["poly"].representative_point()
+            dr.text(tp(c.x, c.y), f"{r['name'].split(' (')[0]}\n{r['area']:.1f} m²", fill=(0, 0, 0, 255), font=font, anchor="mm", align="center")
+        im.save(out_png)
+        return dict(x0=x0, y0=y1, res=res, w=im.size[0], h=im.size[1])
+
+    def summary(self):
+        out = []
+        for S in self.storeys:
+            out.append(dict(
+                piano=S["index"], pavimento=round(S["floor"], 3), altezza=round(S["h"], 2),
+                vani=[dict(nome=r["name"], superficie=round(r["area"], 2), h=round(r["h"], 2), esterno=r["outdoor"]) for r in S["rooms"]],
+                aperture=[dict(tipo=o["kind"], larghezza=o["width"], altezza=round(o["head"] - o["sill"], 2), davanzale=o["sill"],
+                               origine=o.get("source", "")) for o in S["openings"]],
+                passaggi=len(S["passages"])))
+        return out
+
+    # ---------- 3. generazione elaborati ----------
+    def generate(self, out_dir, outputs=("piante", "sezioni", "prospetti", "ifc"), layers_path=None, side_names=None):
+        os.makedirs(out_dir, exist_ok=True)
+        layers = load_layers(layers_path)
+        rot = self.angle if (self.prm["coordinate_originali"] and abs(self.angle) > 1e-9) else 0.0
+        files = []
+        steps = len(outputs)
+        k = 0
+        if "piante" in outputs:
+            for S in self.storeys:
+                fn = f"pianta_piano{S['index']}.dxf"
+                self.progress(0.05 + 0.9 * k / steps, f"Pianta piano {S['index']}")
+                write_plan(S, self.pts, self.rgb, self.sections if S["index"] == self.storeys[0]["index"] else self.sections,
+                           layers, self.prm, out_dir, fn, f"PIANTA PIANO {S['index']}", rotate_deg=rot)
+                files.append(fn)
+                self.log(f"  scritto {fn}")
+            k += 1
+        if "sezioni" in outputs:
+            for sec in self.sections:
+                fn = f"sezione_{sec['name']}{sec['name']}.dxf"
+                self.progress(0.05 + 0.9 * k / steps, f"Sezione {sec['name']}")
+                write_section(sec, self.storeys, self.pts, self.rgb, layers, self.prm, out_dir, fn)
+                files.append(fn)
+                self.log(f"  scritto {fn}")
+            k += 1
+        if "prospetti" in outputs:
+            self.progress(0.05 + 0.9 * k / steps, "Prospetti")
+            made = write_facades(self.storeys, self.pts, self.rgb, layers, self.prm, out_dir, "prospetti.dxf", side_names or {})
+            if made:
+                files.append("prospetti.dxf")
+                self.log(f"  scritto prospetti.dxf ({', '.join(made)})")
+            else:
+                self.log("  prospetti: nessun fronte esterno rilevato nella nuvola")
+            k += 1
+        if "ifc" in outputs:
+            self.progress(0.05 + 0.9 * k / steps, "Modello IFC")
+            st = write_ifc(self.storeys, self.prm, os.path.join(out_dir, "modello.ifc"), rotate_deg=rot)
+            files.append("modello.ifc")
+            self.log(f"  scritto modello.ifc: {st['muri']} muri, {st['porte']} porte, {st['finestre']} finestre, {st['vani']} vani")
+        for S in self.storeys:
+            pv = f"anteprima_piano{S['index']}.png"
+            self.preview(os.path.join(out_dir, pv), self.storeys.index(S), max_px=2400)
+        self.write_readme(out_dir, files, rot)
+        self.progress(1.0, "Completato")
+        return files
+
+    def write_readme(self, out_dir, files, rot):
+        L = []
+        L.append("RILIEVO DA NUVOLA DI PUNTI - ELABORATI AUTOMATICI")
+        L.append("=" * 50)
+        L.append(f"Generato il {datetime.datetime.now():%d/%m/%Y %H:%M} con RilievoApp {__version__}")
+        L.append(f"Nuvola: {self.info.get('file')}  - punti letti {self.info.get('punti_letti', 0):,}, utilizzati {self.info.get('punti_utili', 0):,}".replace(",", "."))
+        L.append(f"Scala: 1:{self.prm['scala']}   Quota di taglio piante: {self.prm['quota_taglio']:.2f} m dal pavimento")
+        L.append(f"Rotazione muri rilevata: {self.angle:.2f}°  ->  disegni {'nel sistema di coordinate della nuvola' if rot else 'allineati agli assi'}")
+        L.append("")
+        L.append("FILE")
+        for fn in files:
+            L.append(f"  {fn}")
+        L.append("  *_ortofoto.png = immagini ortogonali a 1 cm/pixel, richiamate dai DXF: tenerle nella stessa cartella")
+        L.append("")
+        for S in self.storeys:
+            L.append(f"PIANO {S['index']}  (pavimento {S['floor']:+.2f}, altezza tipica {S['h']:.2f} m)")
+            for r in S["rooms"]:
+                L.append(f"  {r['name']:<40} S = {r['area']:7.2f} m²   h = {r['h']:.2f} m")
+            for o in S["openings"]:
+                L.append(f"  {o['kind']:<14} L = {o['width']:.2f}  H = {o['head'] - o['sill']:.2f}  dav. = {o['sill']:.2f}  "
+                         f"({'letta in facciata' if o.get('source') == 'facciata' else 'rilevata dall interno - verificare'})")
+            L.append("")
+        L.append("COSA VERIFICARE")
+        L.append("  - Layer muri/solai PRESUNTI (arancio): spessori non rilevati, impostati a "
+                 f"{self.prm['muro_esterno']:.2f} m (muri) e {self.prm['solaio']:.2f} m (solai).")
+        L.append("  - Aperture rilevate dall'interno: posizione e dimensioni da controllare sull'ortofoto o sulla nuvola.")
+        L.append("  - Verso di apertura delle porte: convenzionale.")
+        L.append("  - Nomi dei vani generici: assegnare la destinazione d'uso.")
+        L.append("  - DWG: aprire i DXF in AutoCAD e 'Salva con nome' DWG, oppure ODA File Converter.")
+        with open(os.path.join(out_dir, "LEGGIMI.txt"), "w", encoding="utf-8") as f:
+            f.write("\n".join(L) + "\n")

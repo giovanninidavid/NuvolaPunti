@@ -1,0 +1,21 @@
+{
+  "_nota": "Modificate 'nome', 'colore' (indice AutoCAD 1-255), 'spessore' (centesimi di mm: 13, 18, 25, 35, 50...) e 'tipolinea' per adattare i DXF al vostro standard. Le chiavi a sinistra non vanno cambiate.",
+  "muri_sezionati":      {"nome": "A-MURI-SEZ",       "colore": 7,  "spessore": 50, "tipolinea": "CONTINUOUS"},
+  "muri_riempimento":    {"nome": "A-MURI-RIEMP",     "colore": 8,  "spessore": 0,  "tipolinea": "CONTINUOUS"},
+  "muri_presunti":       {"nome": "A-MURI-PRESUNTI",  "colore": 30, "spessore": 35, "tipolinea": "DASHED"},
+  "solai_misurati":      {"nome": "A-SOLAI-SEZ",      "colore": 7,  "spessore": 50, "tipolinea": "CONTINUOUS"},
+  "solai_presunti":      {"nome": "A-SOLAI-PRESUNTI", "colore": 30, "spessore": 35, "tipolinea": "DASHED"},
+  "vani":                {"nome": "A-VANI",           "colore": 3,  "spessore": 9,  "tipolinea": "CONTINUOUS"},
+  "vani_testo":          {"nome": "A-VANI-TESTO",     "colore": 7,  "spessore": 18, "tipolinea": "CONTINUOUS"},
+  "porte":               {"nome": "A-PORTE",          "colore": 4,  "spessore": 18, "tipolinea": "CONTINUOUS"},
+  "finestre":            {"nome": "A-FINESTRE",       "colore": 5,  "spessore": 18, "tipolinea": "CONTINUOUS"},
+  "passaggi":            {"nome": "A-PASSAGGI",       "colore": 4,  "spessore": 18, "tipolinea": "CONTINUOUS"},
+  "quote":               {"nome": "A-QUOTE",          "colore": 1,  "spessore": 13, "tipolinea": "CONTINUOUS"},
+  "quote_altimetriche":  {"nome": "A-QUOTE-ALT",      "colore": 1,  "spessore": 13, "tipolinea": "CONTINUOUS"},
+  "linee_sezione":       {"nome": "A-SEZ-LINEE",      "colore": 6,  "spessore": 35, "tipolinea": "DASHDOT"},
+  "profilo":             {"nome": "A-PROFILO",        "colore": 7,  "spessore": 35, "tipolinea": "CONTINUOUS"},
+  "nuvola_sezione":      {"nome": "A-NUVOLA-SEZ",     "colore": 9,  "spessore": 5,  "tipolinea": "CONTINUOUS"},
+  "ortofoto":            {"nome": "A-ORTOFOTO",       "colore": 7,  "spessore": 0,  "tipolinea": "CONTINUOUS"},
+  "testi":               {"nome": "A-TESTI",          "colore": 7,  "spessore": 25, "tipolinea": "CONTINUOUS"},
+  "verificare":          {"nome": "A-VERIFICARE",     "colore": 1,  "spessore": 25, "tipolinea": "CONTINUOUS"}
+}

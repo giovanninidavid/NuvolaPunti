@@ -1,0 +1,450 @@
+"""Scrittura dei disegni DXF: piante, sezioni, prospetti (unità: metri)."""
+import json
+import math
+import os
+import numpy as np
+import ezdxf
+from ezdxf import units
+from ezdxf.math import Matrix44
+from scipy import ndimage as nd
+from PIL import Image
+from shapely.geometry import LineString, Point, box
+from shapely.ops import unary_union
+
+from .geometry import Grid, iter_polys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_LAYERS = os.path.join(os.path.dirname(HERE), "config", "layer.json")
+
+
+def load_layers(path=None):
+    with open(path or DEFAULT_LAYERS, encoding="utf-8") as f:
+        d = json.load(f)
+    return {k: v for k, v in d.items() if not k.startswith("_")}
+
+
+class Drawing:
+    def __init__(self, layers, scale=100):
+        self.L = layers
+        self.k = scale / 100.0  # fattore per testi/quote
+        doc = ezdxf.new("R2013", setup=True)
+        doc.units = units.M
+        doc.header["$INSUNITS"] = 6
+        doc.header["$MEASUREMENT"] = 1
+        doc.header["$LTSCALE"] = 0.5 * self.k
+        for v in layers.values():
+            lay = doc.layers.add(v["nome"], color=int(v["colore"]), linetype=v.get("tipolinea", "CONTINUOUS"))
+            if v.get("spessore"):
+                lay.dxf.lineweight = int(v["spessore"])
+        ds = doc.dimstyles.new("QUOTE_RILIEVO")
+        k = self.k
+        ds.dxf.dimtxt = 0.18 * k
+        ds.dxf.dimasz = 0.08 * k
+        ds.dxf.dimtsz = 0.06 * k
+        ds.dxf.dimexo = 0.05 * k
+        ds.dxf.dimexe = 0.08 * k
+        ds.dxf.dimgap = 0.04 * k
+        ds.dxf.dimdec = 2
+        ds.dxf.dimtad = 1
+        ds.dxf.dimlunit = 2
+        ds.dxf.dimdsep = ord(",")
+        ds.dxf.dimclrd = 1
+        ds.dxf.dimclre = 1
+        ds.dxf.dimzin = 0
+        doc.styles.add("TESTI", font="arial.ttf")
+        self.doc = doc
+        self.msp = doc.modelspace()
+
+    def ly(self, key):
+        return self.L[key]["nome"]
+
+    def poly(self, g, key, hatch=None, hcolor=None, pattern="SOLID", scale=0.015):
+        for x in iter_polys(g):
+            self.msp.add_lwpolyline(list(x.exterior.coords)[:-1], close=True, dxfattribs={"layer": self.ly(key)})
+            for h in x.interiors:
+                self.msp.add_lwpolyline(list(h.coords)[:-1], close=True, dxfattribs={"layer": self.ly(key)})
+            if hatch:
+                ht = self.msp.add_hatch(color=hcolor or 256, dxfattribs={"layer": self.ly(hatch)})
+                if pattern != "SOLID":
+                    ht.set_pattern_fill(pattern, scale=scale * self.k)
+                ht.paths.add_polyline_path(list(x.exterior.coords)[:-1], is_closed=True, flags=1)
+                for h in x.interiors:
+                    ht.paths.add_polyline_path(list(h.coords)[:-1], is_closed=True, flags=16)
+
+    def line(self, a, b, key, **kw):
+        return self.msp.add_line(a, b, dxfattribs={"layer": self.ly(key), **kw})
+
+    def pline(self, pts, key, close=False):
+        return self.msp.add_lwpolyline(pts, close=close, dxfattribs={"layer": self.ly(key)})
+
+    def text(self, s, x, y, h, key, align="MIDDLE_CENTER", rot=0):
+        t = self.msp.add_mtext(s, dxfattribs={"layer": self.ly(key), "char_height": h * self.k, "style": "TESTI"})
+        t.set_location((x, y), attachment_point={"MIDDLE_CENTER": 5, "TOP_LEFT": 1, "BOTTOM_LEFT": 7, "MIDDLE_LEFT": 4}[align])
+        if rot:
+            t.dxf.rotation = rot
+        return t
+
+    def dim(self, p1, p2, base, angle):
+        d = self.msp.add_linear_dim(base=base, p1=p1, p2=p2, angle=angle, dimstyle="QUOTE_RILIEVO",
+                                    dxfattribs={"layer": self.ly("quote")})
+        d.render()
+
+    def image(self, fn, w_px, h_px, insert, size, key="ortofoto", visible=True):
+        idef = self.doc.add_image_def(filename=fn, size_in_pixel=(w_px, h_px))
+        self.msp.add_image(idef, insert=insert, size_in_units=size, dxfattribs={"layer": self.ly(key)})
+        if not visible:
+            self.doc.layers.get(self.ly(key)).off()
+
+    def level_mark(self, x, z, label):
+        k = self.k
+        self.pline([(x - 0.1 * k, z + 0.12 * k), (x, z), (x + 0.1 * k, z + 0.12 * k)], "quote_altimetriche", close=True)
+        self.line((x - 0.3 * k, z), (x + 0.9 * k, z), "quote_altimetriche")
+        self.text(label, x + 0.15 * k, z + 0.2 * k, 0.18, "quote_altimetriche", "BOTTOM_LEFT")
+
+    def save(self, path, rotate_deg=0.0):
+        if abs(rotate_deg) > 1e-9:
+            m = Matrix44.z_rotate(math.radians(rotate_deg))
+            for e in list(self.msp):
+                try:
+                    e.transform(m)
+                except Exception:
+                    pass
+        self.doc.saveas(path)
+
+
+def fmt_z(z):
+    s = f"{z:+.2f}".replace(".", ",")
+    return "±0,00" if abs(z) < 0.005 else s
+
+
+def ortho_image(u, v, depth, rgb, res, ulo, uhi, vlo, vhi, near_first=False):
+    """Immagine ortogonale: in ogni pixel vince il punto più vicino all'osservatore."""
+    Wp = int((uhi - ulo) / res) + 1
+    Hp = int((vhi - vlo) / res) + 1
+    i = ((u - ulo) / res).astype(np.int64)
+    j = ((v - vlo) / res).astype(np.int64)
+    ok = (i >= 0) & (i < Wp) & (j >= 0) & (j < Hp)
+    i, j, d = i[ok], j[ok], depth[ok]
+    col = rgb[ok] if rgb is not None else np.repeat(np.clip(200 - 0 * d, 0, 255).astype(np.uint8)[:, None], 3, 1)
+    o = np.argsort(-d)  # i più lontani prima, i vicini sovrascrivono
+    img = np.zeros((Hp, Wp, 4), np.uint8)
+    img[j[o], i[o], :3] = col[o]
+    img[j[o], i[o], 3] = 255
+    for _ in range(2):
+        a = img[..., 3] == 0
+        for ch in range(4):
+            img[..., ch] = np.where(a, nd.maximum_filter(img[..., ch], size=3), img[..., ch])
+    img[img[..., 3] == 0] = 255
+    return img[::-1, :, :3], Wp, Hp
+
+
+def _door(D, rect, horiz, w, key, leaf=True):
+    xa, ya, xb, yb = rect.bounds
+    if horiz:
+        D.line((xa, ya), (xa, yb), key)
+        D.line((xb, ya), (xb, yb), key)
+        if leaf and w <= 1.3:
+            D.line((xa, yb), (xa, yb + w), key)
+            D.msp.add_arc((xa, yb), w, 0, 90, dxfattribs={"layer": D.ly(key)})
+    else:
+        D.line((xa, ya), (xb, ya), key)
+        D.line((xa, yb), (xb, yb), key)
+        if leaf and w <= 1.3:
+            D.line((xb, ya), (xb + w, ya), key)
+            D.msp.add_arc((xb, ya), w, 0, 90, dxfattribs={"layer": D.ly(key)})
+
+
+def _window(D, rect, horiz):
+    xa, ya, xb, yb = rect.bounds
+    if horiz:
+        for y in (ya, yb, (ya + yb) / 2 - 0.02, (ya + yb) / 2 + 0.02):
+            D.line((xa, y), (xb, y), "finestre")
+        D.line((xa, ya), (xa, yb), "finestre")
+        D.line((xb, ya), (xb, yb), "finestre")
+    else:
+        for x in (xa, xb, (xa + xb) / 2 - 0.02, (xa + xb) / 2 + 0.02):
+            D.line((x, ya), (x, yb), "finestre")
+        D.line((xa, ya), (xb, ya), "finestre")
+        D.line((xa, yb), (xb, yb), "finestre")
+
+
+def opening_label(o, floor=0.0):
+    if o["kind"] == "finestra":
+        return f"F {o['width']:.2f}x{o['head'] - o['sill']:.2f}\\Pdav. {o['sill']:.2f}"
+    return f"{'P' if o['kind'] == 'porta' else 'PF'} {o['width']:.2f}x{o['head']:.2f}"
+
+
+def write_plan(S, pts, rgb, sections, layers, prm, out_dir, fname, title, rotate_deg=0.0):
+    D = Drawing(layers, prm["scala"])
+    zf = S["floor"]
+    # ortofoto della pianta
+    res = 0.01 if (S["grid"][2] * 2 < 8000 and S["grid"][3] * 2 < 8000) else 0.02
+    m = (pts[:, 2] > zf - 0.1) & (pts[:, 2] < zf + min(2.3, S["h"] - 0.3))
+    x0, y0 = S["grid"][0], S["grid"][1]
+    x1, y1 = x0 + S["grid"][2] * 0.02, y0 + S["grid"][3] * 0.02
+    img, Wp, Hp = ortho_image(pts[m, 0], pts[m, 1], -pts[m, 2], None if rgb is None else rgb[m], res, x0, x1, y0, y1)
+    png = fname.replace(".dxf", "_ortofoto.png")
+    Image.fromarray(img).save(os.path.join(out_dir, png))
+    if abs(rotate_deg) < 1e-9:
+        with open(os.path.join(out_dir, png.replace(".png", ".pgw")), "w") as f:
+            f.write(f"{res}\n0\n0\n{-res}\n{x0 + res / 2}\n{y0 + Hp * res - res / 2}\n")
+    D.image(png, Wp, Hp, (x0, y0), (Wp * res, Hp * res), visible=False)
+    # profilo grezzo della nuvola alla quota di taglio
+    zc = zf + prm["quota_taglio"]
+    q = pts[(pts[:, 2] > zc - 0.05) & (pts[:, 2] < zc + 0.05)]
+    G = Grid(x0, y0, x1, y1, 0.02)
+    mask = nd.binary_closing(G.count(q[:, :2]) >= 1)
+    for c in G.contours(mask):
+        D.pline(c, "nuvola_sezione")
+    # muri
+    ou = unary_union([o["rect"] for o in S["openings"]]) if S["openings"] else None
+    known = S["walls"].difference(ou) if ou else S["walls"]
+    assumed = S["assumed"].difference(ou) if ou else S["assumed"]
+    D.poly(known, "muri_sezionati", hatch="muri_riempimento", hcolor=8)
+    D.poly(assumed, "muri_presunti", hatch="muri_presunti", hcolor=30, pattern="ANSI31")
+    # vani
+    for r in S["rooms"]:
+        D.poly(r["poly"], "vani")
+        pt = r["poly"].centroid if r["poly"].contains(r["poly"].centroid) else r["poly"].representative_point()
+        D.text(f"{r['name']}\\PS = {r['area']:.2f} m²\\Ph = {r['h']:.2f} m", pt.x, pt.y, 0.2, "vani_testo")
+    # aperture
+    for o in S["openings"]:
+        xa, ya, xb, yb = o["rect"].bounds
+        if o["kind"] == "finestra":
+            _window(D, o["rect"], o["horiz"])
+        else:
+            _door(D, o["rect"], o["horiz"], o["width"], "porte" if o["kind"] == "porta" else "finestre")
+            if o["kind"] == "portafinestra":
+                _window(D, o["rect"], o["horiz"])
+        D.text(opening_label(o), (xa + xb) / 2, (ya + yb) / 2, 0.12, "testi", rot=0 if o["horiz"] else 90)
+    for ps in S["passages"]:
+        _door(D, ps["rect"], ps["horiz"], ps["width"], "passaggi", leaf=False)
+        xa, ya, xb, yb = ps["rect"].bounds
+        D.text(f"P {ps['width']:.2f}", (xa + xb) / 2, (ya + yb) / 2, 0.12, "testi", rot=0 if ps["horiz"] else 90)
+    # quote interne dei vani (vicino ai muri, per non coprire i testi)
+    for r in S["rooms"]:
+        P_ = r["poly"]
+        bx = P_.bounds
+        c_ = P_.representative_point()
+        for horiz in (True, False):
+            yy = bx[1] + min(0.45, (bx[3] - bx[1]) * 0.25)
+            xx = bx[0] + min(0.45, (bx[2] - bx[0]) * 0.25)
+            Ln = LineString([(bx[0] - 1, yy), (bx[2] + 1, yy)]) if horiz else LineString([(xx, bx[1] - 1), (xx, bx[3] + 1)])
+            gi = Ln.intersection(P_)
+            segs = [s for s in (gi.geoms if hasattr(gi, "geoms") else [gi]) if not s.is_empty and s.length > 0.3]
+            if not segs:
+                continue
+            s = min(segs, key=lambda s: s.distance(c_))
+            (a1, b1), (a2, b2) = s.coords[0], s.coords[-1]
+            D.dim((a1, b1), (a2, b2), (a1, b1), 0 if horiz else 90)
+    # quote d'ingombro
+    env = unary_union([S["allw"]] + [r["poly"] for r in S["rooms"] if not r["outdoor"]])
+    bx0, by0, bx1, by1 = env.bounds
+    D.dim((bx0, by0), (bx1, by0), (bx0, by0 - 1.0), 0)
+    D.dim((bx1, by0), (bx1, by1), (bx1 + 1.0, by0), 90)
+    # tracce di sezione
+    for sec in sections:
+        if sec["axis"] == "y":
+            a, b, d = (sec["lo"], sec["val"]), (sec["hi"], sec["val"]), (0, 0.6 * sec["look"])
+        else:
+            a, b, d = (sec["val"], sec["lo"]), (sec["val"], sec["hi"]), (0.6 * sec["look"], 0)
+        D.line(a, b, "linee_sezione")
+        for e in (a, b):
+            D.line(e, (e[0] + d[0], e[1] + d[1]), "linee_sezione", lineweight=50)
+            D.text(sec["name"], e[0] + d[0] * 1.4, e[1] + d[1] * 1.4, 0.35, "linee_sezione")
+    D.text(f"{title}  -  quota di taglio {fmt_z(prm['quota_taglio'])} m dal pavimento  -  scala 1:{prm['scala']}\\P"
+           f"Pavimento a quota {fmt_z(zf)} (riferimento nuvola). Tratteggio arancio = spessori presunti, da verificare.",
+           bx0, by0 - 2.2, 0.3, "testi", "TOP_LEFT")
+    D.save(os.path.join(out_dir, fname), rotate_deg)
+
+
+def auto_sections(storeys):
+    """Due sezioni automatiche nel vano interno più grande: una per direzione."""
+    S = storeys[0]
+    ind = [r for r in S["rooms"] if not r["outdoor"]] or S["rooms"]
+    big = max(ind, key=lambda r: r["area"])
+    c = big["poly"].representative_point()
+    env = unary_union([s["allw"] for s in storeys] + [r["poly"] for s in storeys for r in s["rooms"]])
+    bx = env.bounds
+    return [dict(name="A", axis="y", val=round(c.y, 2), lo=bx[0] - 0.8, hi=bx[2] + 0.8, look=1),
+            dict(name="B", axis="x", val=round(c.x, 2), lo=bx[1] - 0.8, hi=bx[3] + 0.8, look=-1)]
+
+
+def write_section(sec, storeys, pts, rgb, layers, prm, out_dir, fname):
+    D = Drawing(layers, prm["scala"])
+    ax_, val, look = sec["axis"], sec["val"], sec["look"]
+    # ascissa della sezione da 0, crescente verso la destra di chi guarda nella direzione 'look'
+    lo_, hi_ = sec["lo"], sec["hi"]
+    sign = 1 if (ax_ == "y" and look > 0) or (ax_ == "x" and look < 0) else -1
+    tou = (lambda c: c - lo_) if sign > 0 else (lambda c: hi_ - c)
+    if ax_ == "y":
+        Ln = LineString([(lo_, val), (hi_, val)])
+        dist = (pts[:, 1] - val) * look
+        U = tou(pts[:, 0])
+        uu = lambda c: tou(c[0])
+    else:
+        Ln = LineString([(val, lo_), (val, hi_)])
+        dist = (pts[:, 0] - val) * look
+        U = tou(pts[:, 1])
+        uu = lambda c: tou(c[1])
+    Z = pts[:, 2]
+    zlo = storeys[0]["floor"] - 1.5
+    zhi = storeys[-1]["floor"] + storeys[-1]["h"] + 3.0
+    ulo, uhi = 0.0, sec["hi"] - sec["lo"]
+    # vista oltre il piano di sezione (ortofoto)
+    m = (dist > 0.03) & (dist < 12) & (Z > zlo) & (Z < zhi)
+    img, Wp, Hp = ortho_image(U[m], Z[m], dist[m], None if rgb is None else rgb[m], 0.01, ulo, uhi, zlo, zhi)
+    png = fname.replace(".dxf", "_ortofoto.png")
+    Image.fromarray(img).save(os.path.join(out_dir, png))
+    D.image(png, Wp, Hp, (ulo, zlo), (Wp * 0.01, Hp * 0.01))
+    # profilo grezzo della nuvola sul piano di taglio
+    m = np.abs(dist) < 0.015
+    G = Grid(ulo, zlo, uhi, zhi, 0.01)
+    mask = nd.binary_closing(G.count(np.c_[U[m], Z[m]]) >= 1)
+    for c in G.contours(mask):
+        D.pline(c, "nuvola_sezione")
+    allu = []
+    for si, S in enumerate(storeys):
+        zf, hs = S["floor"], S["h"]
+        spans = []
+        for r in S["rooms"]:
+            gi = Ln.intersection(r["poly"])
+            for s in (gi.geoms if hasattr(gi, "geoms") else [gi]):
+                if s.is_empty or s.length < 0.05:
+                    continue
+                a, b = sorted([uu(s.coords[0]), uu(s.coords[-1])])
+                spans.append((a, b, r))
+        for a, b, r in spans:
+            h = hs if r.get("stair") else r["h"]
+            if r.get("stair"):
+                D.text("doppia altezza / vano scala:\\Psoffitto da profilo nuvola", (a + b) / 2, zf + hs + 0.6, 0.15, "verificare")
+            D.line((a, zf), (b, zf), "profilo")
+            D.line((a, zf + h), (b, zf + h), "profilo")
+            D.text(f"{r['name']}\\Ph = {r['h']:.2f} m", (a + b) / 2, zf + h / 2, 0.18, "vani_testo")
+            D.dim((a, zf), (b, zf), (a, zf - 0.9 if si == 0 else zf + 0.25), 0)
+            D.dim((a, zf), (a, zf + h), (a + 0.35, zf), 90)
+            allu += [a, b]
+        for wg, key, hk, pat in ((S["walls"], "muri_sezionati", "muri_riempimento", "SOLID"),
+                                 (S["assumed"], "muri_presunti", "muri_presunti", "ANSI31")):
+            gi = Ln.intersection(wg)
+            for s in (gi.geoms if hasattr(gi, "geoms") else [gi]):
+                if s.is_empty or s.length < 0.03:
+                    continue
+                a, b = sorted([uu(s.coords[0]), uu(s.coords[-1])])
+                pieces = [(0, hs)]
+                seg = LineString([s.coords[0], s.coords[-1]]).buffer(0.01)
+                for o in S["openings"]:
+                    if o["rect"].intersects(seg):
+                        pieces = [(0, o["sill"]), (o["head"], hs)] if o["sill"] > 0 else [(o["head"], hs)]
+                        lab = f"{'F' if o['kind'] == 'finestra' else 'PF' if o['kind'] == 'portafinestra' else 'P'} h {o['head'] - o['sill']:.2f}"
+                        D.text(lab, (a + b) / 2, zf + (o["sill"] + o["head"]) / 2, 0.12, "testi", rot=90)
+                        D.line((a, zf + o["sill"]), (b, zf + o["sill"]), "finestre")
+                        D.line((a, zf + o["head"]), (b, zf + o["head"]), "finestre")
+                        break
+                for z0, z1 in pieces:
+                    if z1 - z0 > 0.02:
+                        D.poly(box(a, zf + z0, b, zf + z1), key, hatch=hk, hcolor=8 if pat == "SOLID" else 30, pattern=pat)
+        if not spans:
+            continue
+        uA, uB = min(a for a, b, r in spans), max(b for a, b, r in spans)
+        # solaio sotto il primo piano: presunto
+        if si == 0:
+            D.poly(box(uA - 0.35, zf - prm["solaio"], uB + 0.35, zf), "solai_presunti", hatch="solai_presunti", hcolor=30, pattern="ANSI31")
+        # solaio sopra: misurato se c'è il piano superiore, altrimenti presunto
+        if si + 1 < len(storeys):
+            zn = storeys[si + 1]["floor"]
+            if zn - (zf + hs) > 0.03:
+                D.poly(box(uA - 0.35, zf + hs, uB + 0.35, zn), "solai_misurati", hatch="muri_riempimento", hcolor=8)
+        else:
+            D.poly(box(uA - 0.35, zf + hs, uB + 0.35, zf + hs + prm["solaio"]), "solai_presunti", hatch="solai_presunti", hcolor=30, pattern="ANSI31")
+        xm = uB + 0.8
+        D.level_mark(xm, zf, fmt_z(zf))
+        D.level_mark(xm, zf + hs, fmt_z(zf + hs))
+    if allu:
+        D.text(f"SEZIONE {sec['name']}-{sec['name']}  -  scala 1:{prm['scala']}\\P"
+               "Tratteggio arancio = spessori presunti (non rilevati). Sfondo = foto ortogonale dalla nuvola.",
+               min(allu), storeys[0]["floor"] - 1.6, 0.3, "testi", "TOP_LEFT")
+    D.save(os.path.join(out_dir, fname))
+
+
+SIDES = {  # direzione verso l'esterno, nome, u = coordinata orizzontale vista, profondità
+    "O": dict(d=(-1, 0), nome="lato -X", u=lambda p: -p[:, 1], depth=lambda p: p[:, 0]),
+    "E": dict(d=(1, 0), nome="lato +X", u=lambda p: p[:, 1], depth=lambda p: -p[:, 0]),
+    "S": dict(d=(0, -1), nome="lato -Y", u=lambda p: p[:, 0], depth=lambda p: p[:, 1]),
+    "N": dict(d=(0, 1), nome="lato +Y", u=lambda p: -p[:, 0], depth=lambda p: -p[:, 1]),
+}
+
+
+def write_facades(storeys, pts, rgb, layers, prm, out_dir, fname, axis_names):
+    """Prospetti ortofotografici per ogni lato in cui la nuvola vede l'esterno dell'edificio."""
+    indoor = unary_union([r["poly"] for S in storeys for r in S["rooms"] if not r["outdoor"]])
+    core = unary_union([indoor] + [S["walls"] for S in storeys])
+    # dove il muro esterno è presunto, le facce interne dei muri non devono finire nel prospetto:
+    # si esclude la fascia presunta tranne gli ultimi 12 cm verso l'esterno
+    inner_assumed = unary_union([S["assumed"].intersection(indoor.buffer(prm["muro_esterno"] - 0.12, join_style=2)) for S in storeys])
+    core_ext = unary_union([core, inner_assumed])
+    bx = core.bounds
+    G = Grid(bx[0] - 1.5, bx[1] - 1.5, bx[2] + 1.5, bx[3] + 1.5, 0.05)
+    inside = G.raster(core_ext)
+    dist, (ij_j, ij_i) = nd.distance_transform_edt(~inside, return_indices=True)
+    dist = dist * 0.05
+    i, j, ok = G.ij(pts[:, :2])
+    sel = np.zeros(len(pts), bool)
+    sel[ok] = (~inside[j[ok], i[ok]]) & (dist[j[ok], i[ok]] <= 0.8)
+    zlo = storeys[0]["floor"] - 1.0
+    zhi = storeys[-1]["floor"] + storeys[-1]["h"] + 4.0
+    sel &= (pts[:, 2] > zlo) & (pts[:, 2] < zhi)
+    idx = np.nonzero(sel)[0]
+    ni = ij_i[j[idx], i[idx]]
+    nj = ij_j[j[idx], i[idx]]
+    vx = pts[idx, 0] - (G.x0 + (ni + 0.5) * 0.05)
+    vy = pts[idx, 1] - (G.y0 + (nj + 0.5) * 0.05)
+    side = np.where(np.abs(vx) >= np.abs(vy), np.where(vx < 0, "O", "E"), np.where(vy < 0, "S", "N"))
+    D = Drawing(layers, prm["scala"])
+    core_in = core.buffer(-0.01)
+    off = 0.0
+    made = []
+    for key, sd in SIDES.items():
+        k = idx[side == key]
+        if len(k) < 20000:
+            continue
+        q = pts[k]
+        u = sd["u"](q)
+        dep = sd["depth"](q)
+        ulo, uhi = np.percentile(u, 0.2), np.percentile(u, 99.8)
+        v0, v1 = max(zlo, np.percentile(q[:, 2], 0.2)), min(zhi, np.percentile(q[:, 2], 99.8))
+        img, Wp, Hp = ortho_image(u, q[:, 2], dep, None if rgb is None else rgb[k], 0.01, ulo, uhi, v0, v1)
+        cover = (img.sum(2) < 765).mean() * (uhi - ulo) * (v1 - v0)
+        if cover < 2.0:
+            continue
+        png = fname.replace(".dxf", f"_{key}_ortofoto.png")
+        Image.fromarray(img).save(os.path.join(out_dir, png))
+        D.image(png, Wp, Hp, (off, v0), (Wp * 0.01, Hp * 0.01))
+        # aperture viste da questo lato
+        dx, dy = sd["d"]
+        for S in storeys:
+            for o in S["openings"]:
+                c = o["rect"].centroid
+                xa, ya, xb, yb = o["rect"].bounds
+                t = (xb - xa) if dx else (yb - ya)
+                probe = Point(c.x + dx * (t / 2 + 0.3), c.y + dy * (t / 2 + 0.3))
+                if (dx != 0 and o["horiz"]) or (dy != 0 and not o["horiz"]):
+                    continue  # muro non rivolto verso questo lato
+                if core_in.contains(probe):
+                    continue  # l'apertura dà su un altro vano, non sull'esterno
+                us = sd["u"](np.array([[xa, ya, 0], [xb, yb, 0]]))
+                ua, ub = sorted(us)
+                pa, pb = off + ua - ulo, off + ub - ulo
+                z0, z1 = S["floor"] + o["sill"], S["floor"] + o["head"]
+                D.pline([(pa, z0), (pb, z0), (pb, z1), (pa, z1)], "finestre", close=True)
+                D.dim((pa, z1), (pb, z1), (pa, z1 + 0.3), 0)
+        for S in storeys:
+            D.line((off - 0.3, S["floor"]), (off + uhi - ulo + 0.3, S["floor"]), "profilo")
+            D.level_mark(off + uhi - ulo + 0.6, S["floor"], fmt_z(S["floor"]) + " pav.")
+        D.text(f"PROSPETTO {axis_names.get(key, sd['nome'])}  -  scala 1:{prm['scala']}\\P"
+               "Ortofoto dalla nuvola: rappresenta solo le parti rilevate", off, v0 - 0.5, 0.25, "testi", "TOP_LEFT")
+        made.append(axis_names.get(key, sd["nome"]))
+        off += (uhi - ulo) + 3.0
+    if made:
+        D.save(os.path.join(out_dir, fname))
+    return made

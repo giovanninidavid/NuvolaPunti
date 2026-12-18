@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>RilievoApp – da nuvola di punti a DXF e IFC</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root{--bg:#f4f5f7;--card:#fff;--ink:#1d2330;--mute:#6b7385;--line:#dfe2e8;--acc:#1f5fbf;--acc2:#e8f0fc;--ok:#1d8a4f;--warn:#c7731a;--err:#c0392b}
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;background:var(--bg);color:var(--ink)}
+  header{display:flex;align-items:center;gap:12px;padding:12px 20px;background:#18202e;color:#fff}
+  header h1{font-size:17px;margin:0;font-weight:600}
+  header .v{opacity:.6;font-size:12px}
+  header .sp{flex:1}
+  header button{background:transparent;border:1px solid #ffffff55;color:#fff}
+  main{display:grid;grid-template-columns:400px 1fr;gap:16px;padding:16px;align-items:start}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px}
+  .card h2{font-size:14px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+  .num{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--acc);color:#fff;font-size:12px}
+  .card.off{opacity:.45;pointer-events:none}
+  label{display:block;font-size:12px;color:var(--mute);margin:8px 0 3px}
+  input[type=text],input[type=number],select{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px;font:inherit;background:#fff}
+  input[type=number]{width:90px}
+  .row{display:flex;gap:8px;align-items:center}
+  .row>*{flex:none}
+  .row .grow{flex:1}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px}
+  button{font:inherit;padding:7px 12px;border-radius:6px;border:1px solid var(--line);background:#fff;cursor:pointer}
+  button.pri{background:var(--acc);color:#fff;border-color:var(--acc)}
+  button.pri:hover{filter:brightness(1.08)}
+  button:disabled{opacity:.5;cursor:default}
+  .chk{display:flex;align-items:center;gap:6px;color:var(--ink);font-size:13px;margin:4px 0}
+  .bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin:6px 0}
+  .bar>div{height:100%;background:var(--acc);width:0;transition:width .3s}
+  .log{font:12px/1.4 ui-monospace,Menlo,monospace;background:#0f1520;color:#cfd6e4;border-radius:8px;padding:10px;height:170px;overflow:auto;white-space:pre-wrap}
+  .mute{color:var(--mute);font-size:12px}
+  table{border-collapse:collapse;width:100%;font-size:12.5px}
+  td,th{padding:4px 6px;border-bottom:1px solid var(--line);text-align:left}
+  th{color:var(--mute);font-weight:500}
+  td.n{text-align:right;font-variant-numeric:tabular-nums}
+  .pill{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;background:var(--acc2);color:var(--acc)}
+  .pill.w{background:#fdf1e3;color:var(--warn)}
+  #viewer{position:relative;background:#fff;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  #tools{display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  #cv{display:block;width:100%;cursor:crosshair}
+  .legend{display:flex;gap:14px;font-size:12px;color:var(--mute);padding:8px 12px;border-top:1px solid var(--line);flex-wrap:wrap}
+  .sw{display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:-2px;margin-right:4px}
+  .seclist{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+  .secitem{display:flex;gap:6px;align-items:center;font-size:13px}
+  .secitem b{width:34px;white-space:nowrap}
+  .err{color:var(--err);font-weight:600}
+  .okmsg{color:var(--ok);font-weight:600}
+  details summary{cursor:pointer;color:var(--acc);font-size:13px;margin-top:6px}
+  .files a{display:block;color:var(--acc);text-decoration:none;font-size:13px;padding:2px 0}
+  .empty{display:grid;place-items:center;height:520px;color:var(--mute);text-align:center;padding:30px}
+</style>
+</head>
+<body>
+<header>
+  <h1>RilievoApp</h1><span class="v" id="ver"></span>
+  <span class="sp"></span>
+  <span class="v">Elaborazione locale – i file non lasciano il computer</span>
+  <button onclick="esci()">Esci</button>
+</header>
+<main>
+<div>
+  <!-- 1 -->
+  <div class="card" id="c1">
+    <h2><span class="num">1</span> Nuvola di punti</h2>
+    <div class="row"><input type="text" id="path" class="grow" placeholder="/percorso/nuvola.e57 · .las · .laz · .xyz · .pts · .ply"><button onclick="scegli('file')">Sfoglia…</button></div>
+    <div class="row" style="margin-top:6px">
+      <div><label>Sfoltimento</label>
+        <select id="voxel"><option value="0.01">1 cm (consigliato)</option><option value="0.015">1,5 cm</option><option value="0.02">2 cm (nuvole molto grandi)</option></select></div>
+      <div><label>Allineamento muri</label>
+        <select id="allinea"><option value="1">automatico</option><option value="0">nessuno</option></select></div>
+    </div>
+    <details><summary>Parametri di riconoscimento</summary>
+      <div class="grid2">
+        <div><label>Muro esterno presunto (m)</label><input type="number" step="0.01" id="muro_esterno"></div>
+        <div><label>Solaio presunto (m)</label><input type="number" step="0.01" id="solaio"></div>
+        <div><label>Spessore max muro tra vani (m)</label><input type="number" step="0.05" id="muro_max"></div>
+        <div><label>Larghezza che separa i vani (m)</label><input type="number" step="0.05" id="porta_min"></div>
+        <div><label>Vano minimo (m²)</label><input type="number" step="0.1" id="vano_min"></div>
+        <div><label>Tolleranza controsoffitti (m)</label><input type="number" step="0.05" id="tolleranza_soffitto"></div>
+      </div>
+    </details>
+    <div style="margin-top:12px"><button class="pri" id="bAnalizza" onclick="analizza()">Analizza la nuvola</button></div>
+  </div>
+
+  <!-- stato -->
+  <div class="card">
+    <h2>Avanzamento <span class="mute" id="step"></span></h2>
+    <div class="bar"><div id="bar"></div></div>
+    <div class="log" id="log">Pronto.</div>
+  </div>
+
+  <!-- 2 -->
+  <div class="card off" id="c2">
+    <h2><span class="num">2</span> Piani e vani riconosciuti</h2>
+    <div class="mute" id="angolo"></div>
+    <table id="tPiani"></table>
+    <div class="row" style="margin-top:8px"><button onclick="ricalcola()">Ricalcola con queste quote</button></div>
+    <div id="riepilogo" style="margin-top:10px"></div>
+  </div>
+</div>
+
+<div>
+  <div id="viewer">
+    <div id="tools">
+      <span class="mute">Piano</span><select id="selPiano" style="width:auto" onchange="drawPreview()"></select>
+      <span class="mute" style="margin-left:10px">Sezioni:</span>
+      <button onclick="modo('y')" id="bSy">+ orizzontale</button>
+      <button onclick="modo('x')" id="bSx">+ verticale</button>
+      <span class="mute" id="hint"></span>
+    </div>
+    <div id="cvwrap"><div class="empty" id="empty">Scegli una nuvola e premi <b>&nbsp;Analizza&nbsp;</b>.<br>Qui comparirà la pianta riconosciuta: potrai controllarla e cliccare per posizionare le sezioni.</div><canvas id="cv" style="display:none"></canvas></div>
+    <div class="legend">
+      <span><span class="sw" style="background:#3c3c3c"></span>muri misurati</span>
+      <span><span class="sw" style="background:#f5a03c"></span>muri presunti</span>
+      <span><span class="sw" style="background:#dc2828"></span>porte / portefinestre</span>
+      <span><span class="sw" style="background:#00aadc"></span>finestre</span>
+      <span><span class="sw" style="background:#1e50dc"></span>vani</span>
+      <span><span class="sw" style="background:#009640"></span>esterni coperti</span>
+      <span><span class="sw" style="background:#c800c8"></span>sezioni</span>
+    </div>
+  </div>
+
+  <div class="card off" id="c3" style="margin-top:14px">
+    <h2><span class="num">3</span> Sezioni ed elaborati</h2>
+    <div class="seclist" id="secList"></div>
+    <div class="grid2" style="margin-top:10px">
+      <div><label>Scala</label><select id="scala"><option value="100">1:100</option><option value="50">1:50</option><option value="200">1:200</option></select></div>
+      <div><label>Quota di taglio della pianta (m dal pavimento)</label><input type="number" step="0.05" id="quota_taglio"></div>
+    </div>
+    <label>Elaborati</label>
+    <div class="row" style="flex-wrap:wrap;gap:14px">
+      <span class="chk"><input type="checkbox" id="oP" checked>Piante DXF</span>
+      <span class="chk"><input type="checkbox" id="oS" checked>Sezioni DXF</span>
+      <span class="chk"><input type="checkbox" id="oF" checked>Prospetti DXF</span>
+      <span class="chk"><input type="checkbox" id="oI" checked>Modello IFC</span>
+    </div>
+    <span class="chk"><input type="checkbox" id="coord" checked>Disegni nel sistema di coordinate della nuvola (per sovrapporli alla nuvola in CAD)</span>
+    <details><summary>Nomi dei prospetti e layer</summary>
+      <div class="grid2">
+        <div><label>Lato −X</label><input type="text" id="nO" placeholder="es. Ovest"></div>
+        <div><label>Lato +X</label><input type="text" id="nE" placeholder="es. Est"></div>
+        <div><label>Lato −Y</label><input type="text" id="nS" placeholder="es. Sud"></div>
+        <div><label>Lato +Y</label><input type="text" id="nN" placeholder="es. Nord"></div>
+      </div>
+      <label>File layer personalizzato (JSON, vuoto = standard)</label>
+      <input type="text" id="layer" placeholder="/percorso/miei_layer.json">
+      <div class="mute" id="layerInfo"></div>
+    </details>
+    <label>Cartella di destinazione</label>
+    <div class="row"><input type="text" id="out" class="grow"><button onclick="scegli('dir')">Sfoglia…</button></div>
+    <div style="margin-top:12px" class="row"><button class="pri" id="bGenera" onclick="genera()">Genera elaborati</button><span id="genMsg"></span></div>
+    <div class="files" id="files"></div>
+  </div>
+</div>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+let R=null, IMG=null, mode=null, polling=null, lastStage=null;
+const P_KEYS=['muro_esterno','solaio','muro_max','porta_min','vano_min','tolleranza_soffitto','quota_taglio'];
+
+async function api(url, body){
+  const o = body===undefined ? {} : {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)};
+  const r = await fetch(url,o); return r.json();
+}
+function params(){
+  const p={voxel:parseFloat($('voxel').value), allinea:$('allinea').value==='1', scala:parseInt($('scala').value),
+           coordinate_originali:$('coord').checked};
+  P_KEYS.forEach(k=>{const v=parseFloat($(k).value); if(!isNaN(v)) p[k]=v;});
+  return p;
+}
+async function init(){
+  const i = await api('/api/info');
+  $('ver').textContent='v'+i.version;
+  if(i.aggiornamento) $('ver').innerHTML='v'+i.version+' &nbsp;<span style="background:#1d8a4f;color:#fff;padding:2px 8px;border-radius:10px;opacity:1">aggiornata il '+i.aggiornamento.quando+' (da '+i.aggiornamento.da+')</span>';
+  const pr=i.prefs||{}, d=Object.assign({}, i.defaults, pr.parametri||{});
+  P_KEYS.forEach(k=>$(k).value=d[k]);
+  $('scala').value=d.scala; $('voxel').value=d.voxel; $('coord').checked=d.coordinate_originali!==false;
+  if(pr.ultimo_file) $('path').value=pr.ultimo_file;
+  const n=pr.nomi_lati||{}; ['O','E','S','N'].forEach(k=>{ if(n[k]) $('n'+k).value=n[k]; });
+  if(pr.file_layer) $('layer').value=pr.file_layer;
+  $('layerInfo').textContent='Standard: '+i.layer_file;
+  poll();
+}
+async function scegli(t){
+  const r = await api('/api/scegli',{tipo:t});
+  if(r.ok){ if(t==='file') $('path').value=r.path; else $('out').value=r.path; }
+}
+async function analizza(){
+  const r = await api('/api/analizza',{path:$('path').value, parametri:params()});
+  if(!r.ok) alert(r.errore||'Elaborazione già in corso'); else poll();
+}
+async function ricalcola(){
+  const piani=[...document.querySelectorAll('#tPiani tr[data-i]')].map(tr=>({floor:tr.querySelector('.f').value, ceiling:tr.querySelector('.c').value}));
+  const r = await api('/api/ricalcola',{piani, parametri:params(), allinea:$('allinea').value==='1'});
+  if(!r.ok) alert(r.errore||'Elaborazione già in corso'); else poll();
+}
+function poll(){
+  clearInterval(polling);
+  polling=setInterval(async()=>{
+    const s = await api('/api/stato');
+    $('bar').style.width=(s.progress*100).toFixed(0)+'%';
+    $('step').textContent=s.step||'';
+    $('log').textContent=s.log.join('\n')||'Pronto.'; $('log').scrollTop=1e9;
+    $('bAnalizza').disabled=s.busy; $('bGenera').disabled=s.busy;
+    if(s.error){ $('step').innerHTML='<span class="err">Errore</span>'; }
+    if(!s.busy){
+      clearInterval(polling);
+      if(s.stage!==lastStage || s.stage==='analizzato'){ if(s.stage==='analizzato') await loadResult(); }
+      if(s.stage==='generato') showFiles();
+      lastStage=s.stage;
+    }
+  },700);
+}
+async function loadResult(){
+  R = await api('/api/risultato'); if(!R.ok) return;
+  $('c2').classList.remove('off'); $('c3').classList.remove('off');
+  $('angolo').textContent=`Rotazione dei muri rilevata: ${R.angolo.toFixed(2)}° · punti utilizzati: ${(R.info.punti_utili||0).toLocaleString('it-IT')} · colore: ${R.info.colore?'sì':'no'}`;
+  let h='<tr><th>Piano</th><th>Pavimento (m)</th><th>Soffitto (m)</th></tr>';
+  R.piani.forEach((l,i)=>h+=`<tr data-i="${i}"><td>${i}</td><td><input class="f" type="number" step="0.01" value="${l.floor}"></td><td><input class="c" type="number" step="0.01" value="${l.ceiling}"></td></tr>`);
+  $('tPiani').innerHTML=h;
+  let s='';
+  R.riepilogo.forEach(p=>{
+    s+=`<div style="margin-top:8px"><b>Piano ${p.piano}</b> <span class="mute">pavimento ${p.pavimento.toFixed(2)} · h ${p.altezza.toFixed(2)} m · ${p.aperture.length} aperture · ${p.passaggi} passaggi</span></div><table><tr><th>Vano</th><th class="n">m²</th><th class="n">h</th></tr>`;
+    p.vani.forEach(v=>s+=`<tr><td>${v.nome} ${v.esterno?'<span class="pill">esterno</span>':''}</td><td class="n">${v.superficie.toFixed(2)}</td><td class="n">${v.h.toFixed(2)}</td></tr>`);
+    s+='</table>';
+  });
+  $('riepilogo').innerHTML=s;
+  const sel=$('selPiano'); sel.innerHTML=''; R.riepilogo.forEach(p=>sel.innerHTML+=`<option value="${p.piano}">Piano ${p.piano}</option>`);
+  if(!$('out').value) $('out').value=R.cartella_suggerita;
+  renderSecList(); drawPreview(true);
+}
+function drawPreview(reload){
+  if(!R) return;
+  const k=$('selPiano').selectedIndex<0?0:$('selPiano').selectedIndex;
+  const m=R.anteprime[k]; if(!m) return;
+  const go=()=>{
+    const cv=$('cv'); $('empty').style.display='none'; cv.style.display='block';
+    cv.width=IMG.width; cv.height=IMG.height;
+    const g=cv.getContext('2d'); g.drawImage(IMG,0,0);
+    R.sezioni.forEach(s=>{
+      g.strokeStyle='#c800c8'; g.lineWidth=2; g.setLineDash([12,6]);
+      let a,b,d;
+      if(s.axis==='y'){ a=w2p(s.lo,s.val,m); b=w2p(s.hi,s.val,m); d=[0,-s.look]; }
+      else { a=w2p(s.val,s.lo,m); b=w2p(s.val,s.hi,m); d=[s.look,0]; }
+      g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke(); g.setLineDash([]);
+      g.fillStyle='#c800c8'; g.font='bold 22px sans-serif';
+      [a,b].forEach(p=>{ g.beginPath(); g.moveTo(p[0],p[1]); g.lineTo(p[0]+d[0]*25,p[1]+d[1]*25); g.stroke();
+        g.fillText(s.name,p[0]+d[0]*40-7,p[1]+d[1]*40+8); });
+    });
+  };
+  if(reload || !IMG || IMG._k!==k){ IMG=new Image(); IMG._k=k; IMG.onload=go; IMG.src='/api/anteprima/'+k+'?t='+m.t; } else go();
+}
+function w2p(x,y,m){ return [(x-m.x0)/m.res, (m.y0-y)/m.res]; }
+function p2w(px,py,m){ return [m.x0+px*m.res, m.y0-py*m.res]; }
+function modo(a){ mode=a; $('hint').textContent='Clicca sulla pianta per posizionare la sezione '+(a==='y'?'orizzontale':'verticale'); }
+$('cv').addEventListener('click',async e=>{
+  if(!mode||!R) return;
+  const cv=$('cv'), r=cv.getBoundingClientRect(), k=$('selPiano').selectedIndex, m=R.anteprime[k];
+  const px=(e.clientX-r.left)*cv.width/r.width, py=(e.clientY-r.top)*cv.height/r.height;
+  const [x,y]=p2w(px,py,m);
+  const used=R.sezioni.map(s=>s.name); let nm='A'; while(used.includes(nm)) nm=String.fromCharCode(nm.charCodeAt(0)+1);
+  R.sezioni.push({name:nm, axis:mode, val:+(mode==='y'?y:x).toFixed(2), look:mode==='y'?1:-1});
+  mode=null; $('hint').textContent=''; await saveSec();
+});
+function org(a){ return a==='y'? R.limiti[1] : R.limiti[0]; }
+function renderSecList(){
+  $('secList').innerHTML = R.sezioni.length? R.sezioni.map((s,i)=>`<div class="secitem"><b>${s.name}-${s.name}</b>
+    <span class="mute">${s.axis==='y'?'orizzontale a':'verticale a'}</span><input type="number" step="0.05" style="width:80px" value="${(s.val-org(s.axis)).toFixed(2)}" onchange="R.sezioni[${i}].val=+this.value+org('${s.axis}');saveSec()"><span class="mute">m dal bordo ${s.axis==='y'?'inferiore':'sinistro'}</span>
+    <button onclick="R.sezioni[${i}].look*=-1;saveSec()" title="Inverti verso di vista">↔ verso</button>
+    <button onclick="R.sezioni.splice(${i},1);saveSec()">Elimina</button></div>`).join('')
+    : '<span class="mute">Nessuna sezione: usa i pulsanti sopra la pianta.</span>';
+}
+async function saveSec(){
+  const r=await api('/api/sezioni',{sezioni:R.sezioni}); R.sezioni=r.sezioni; renderSecList(); drawPreview();
+}
+async function genera(){
+  const el=[]; if($('oP').checked) el.push('piante'); if($('oS').checked) el.push('sezioni'); if($('oF').checked) el.push('prospetti'); if($('oI').checked) el.push('ifc');
+  const nomi={}; ['O','E','S','N'].forEach(k=>{ const v=$('n'+k).value.trim(); if(v) nomi[k]=v; });
+  const r=await api('/api/genera',{cartella:$('out').value, elaborati:el, parametri:params(), nomi_lati:nomi, file_layer:$('layer').value.trim()});
+  if(!r.ok) alert(r.errore||'Elaborazione già in corso'); else { $('genMsg').textContent=''; $('files').innerHTML=''; poll(); }
+}
+async function showFiles(){
+  const f=await api('/api/file');
+  $('genMsg').innerHTML='<span class="okmsg">Elaborati pronti</span>';
+  $('files').innerHTML='<div class="mute" style="margin-top:8px">'+f.cartella+'</div>'+f.file.map(x=>`<div>• ${x}</div>`).join('')+
+    '<div style="margin-top:8px"><button onclick="api(\'/api/apri\',{})">Apri la cartella</button></div>';
+}
+async function esci(){ if(confirm('Chiudere RilievoApp?')){ await api('/api/esci',{}); document.body.innerHTML='<p style="padding:40px">RilievoApp chiusa. Puoi chiudere questa scheda.</p>'; } }
+init();
+</script>
+</body>
+</html>

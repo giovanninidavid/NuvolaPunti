@@ -1,0 +1,12 @@
+numpy>=1.24
+scipy>=1.10
+pandas>=2.0
+scikit-image>=0.21
+shapely>=2.0
+ezdxf>=1.1
+ifcopenshell>=0.8
+pillow>=10.0
+flask>=3.0
+laspy[lazrs]>=2.4
+plyfile>=1.0
+certifi

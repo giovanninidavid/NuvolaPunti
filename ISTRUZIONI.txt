@@ -1,0 +1,103 @@
+RILIEVOAPP  -  dalla nuvola di punti a piante, sezioni, prospetti (DXF) e modello IFC
+=====================================================================================
+Versione 0.1  -  funziona su Mac (Apple Silicon e Intel) e su Windows (anche in Parallels).
+Tutto avviene sul vostro computer: le nuvole non vengono inviate a nessun server.
+
+
+1. INSTALLAZIONE (una volta sola)
+---------------------------------
+a) Serve Python 3.10 o successivo. Se non c'è, scaricarlo da
+      https://www.python.org/downloads/macos/
+   e installare il pacchetto "macOS 64-bit universal2 installer".
+b) Copiare la cartella RilievoApp dove si preferisce (es. Applicazioni o Documenti).
+c) Doppio clic su "Avvia RilievoApp.command".
+   - La PRIMA volta macOS può bloccarlo ("sviluppatore non identificato"):
+     clic destro sul file > Apri > Apri. Dalle volte successive basta il doppio clic.
+   - Al primo avvio scarica i componenti necessari (serve internet, 2-5 minuti).
+
+Windows / Parallels: doppio clic su "Avvia RilievoApp (Windows).bat"
+(serve Python da https://www.python.org/downloads/windows/ con l'opzione "Add to PATH").
+
+
+2. USO
+------
+Si apre una pagina nel browser con tre passaggi.
+
+ 1  NUVOLA DI PUNTI
+    "Sfoglia..." e scegliere il file. Formati: E57, LAS, LAZ, XYZ, TXT, PTS, CSV, PLY.
+    Meglio nuvole già registrate e pulite. Sfoltimento 1 cm va bene per quasi tutto;
+    per nuvole enormi (centinaia di milioni di punti) usare 2 cm.
+    "Analizza la nuvola": in circa un minuto l'app riconosce piani, vani, muri e aperture.
+
+ 2  CONTROLLO
+    A destra compare la pianta riconosciuta sopra la foto zenitale della nuvola:
+      grigio = muri misurati      arancio = muri presunti (lato esterno non rilevato)
+      rosso = porte/portefinestre azzurro = finestre      blu = vani   verde = esterni coperti
+    A sinistra le quote di pavimento e soffitto di ogni piano: se un piano non è stato
+    riconosciuto bene, correggere i valori e premere "Ricalcola con queste quote".
+
+ 3  SEZIONI ED ELABORATI
+    Le sezioni A-A e B-B sono proposte in automatico. Per aggiungerne:
+    "+ orizzontale" o "+ verticale" e poi clic sulla pianta. Si possono spostare
+    (valore in metri), invertire il verso di vista o eliminare.
+    Scegliere scala, quota di taglio, elaborati e cartella, poi "Genera elaborati".
+
+
+3. COSA SI OTTIENE
+------------------
+  pianta_pianoN.dxf      una per piano: muri, vani con superficie e altezza, aperture
+                         quotate, quote dei vani e d'ingombro, tracce delle sezioni,
+                         profilo grezzo della nuvola (layer A-NUVOLA-SEZ) e ortofoto
+                         di sfondo (layer A-ORTOFOTO, spento)
+  sezione_XX.dxf         muri e solai sezionati, aperture, quote, altezze, foto
+                         ortogonale della parte vista oltre il taglio
+  prospetti.dxf          foto ortogonali di ogni fronte esterno rilevato, con aperture
+  modello.ifc            IFC4 per Allplan: muri, porte, finestre, solai, vani per piano
+  LEGGIMI.txt            elenco vani/aperture e cose da verificare
+  *_ortofoto.png         immagini richiamate dai DXF: tenerle nella stessa cartella
+
+DXF in metri, si aprono in AutoCAD e Allplan. Per il DWG: in AutoCAD "Salva con nome"
+oppure ODA File Converter (gratuito, anche per Mac) per convertire più file insieme.
+
+
+4. LAYER PERSONALIZZATI
+-----------------------
+Il file config/layer.json contiene nomi, colori, spessori e tipi di linea dei layer.
+Copiarlo, modificarlo con il vostro standard e indicarne il percorso in
+"Nomi dei prospetti e layer". Le chiavi a sinistra (es. "muri_sezionati") non vanno cambiate.
+
+
+5. LIMITI DA CONOSCERE
+----------------------
+- Spessori dei muri perimetrali e dei solai sono MISURATI solo se la nuvola vede
+  entrambe le facce; altrimenti sono presunti (impostabili) e disegnati in arancio.
+- Le aperture lette dalla facciata (da logge/balconi/esterno) sono affidabili; quelle
+  rilevate solo dall'interno vanno controllate.
+- Verso di apertura delle porte e destinazione d'uso dei vani: da completare a mano.
+- Pensata per edifici con muri ortogonali. Per edifici storici con muri irregolari
+  conviene usare soprattutto sezioni e ortofoto come base di ridisegno.
+- Prati e boschi (modulo Terreno) non sono ancora inclusi.
+
+
+6. AGGIORNAMENTI AUTOMATICI
+---------------------------
+L'app si aggiorna da sola: a ogni avvio controlla su GitHub se c'è una versione nuova,
+la scarica e la usa. Non serve reinstallare nulla sui Mac.
+- I componenti Python stanno in ~/Library/Application Support/RilievoApp (fuori dalla
+  cartella dell'app) e vengono reinstallati solo se una nuova versione lo richiede.
+- Senza internet l'app parte comunque con la versione già installata.
+- Repository PRIVATO: una volta per Mac fare doppio clic su "Configura aggiornamenti.command"
+  e incollare il token di sola lettura (vedi sotto). Il token resta salvato su quel Mac.
+- Nella pagina, accanto al numero di versione, compare "aggiornata il ..." dopo ogni aggiornamento.
+
+Creare il token (una volta, valido per entrambi i Mac):
+  github.com > foto profilo > Settings > Developer settings > Personal access tokens >
+  Fine-grained tokens > Generate new token. Repository access: solo il repository di
+  RilievoApp. Permissions > Repository permissions > Contents: Read-only. Scadenza a scelta.
+
+
+7. USO DA TERMINALE (elaborazione in serie)
+-------------------------------------------
+  cd RilievoApp
+  ~/Library/Application\ Support/RilievoApp/venv/bin/python -m rilievo.cli nuvola1.e57 nuvola2.laz --scala 100 --taglio 1.20
+Ogni nuvola produce una cartella "<nome>_rilievo" accanto al file.
