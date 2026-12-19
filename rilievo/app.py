@@ -114,7 +114,7 @@ def last_update():
 
 @app.get("/api/info")
 def info():
-    return jsonify(version=__version__, defaults=DEFAULTS, prefs=load_prefs(), layer_file=DEFAULT_LAYERS, aggiornamento=last_update())
+    return jsonify(app="RilievoApp", version=__version__, defaults=DEFAULTS, prefs=load_prefs(), layer_file=DEFAULT_LAYERS, aggiornamento=last_update())
 
 
 @app.post("/api/scegli")
@@ -273,8 +273,47 @@ def esci():
     return jsonify(ok=True)
 
 
+def _gia_aperta(port):
+    """True se su questa porta risponde gia' una RilievoApp."""
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/info", timeout=1.5) as r:
+            d = json.loads(r.read().decode("utf-8"))
+        return d.get("app") == "RilievoApp" or ("layer_file" in d and "defaults" in d)
+    except Exception:
+        return False
+
+
+def _porta_libera(port):
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
 def main():
-    port = int(os.environ.get("RILIEVO_PORT", "8765"))
+    start = int(os.environ.get("RILIEVO_PORT", "8765"))
+    port = None
+    for p in range(start, start + 40):
+        if _gia_aperta(p):
+            url = f"http://127.0.0.1:{p}/"
+            print(f"RilievoApp e' gia' aperta: {url}")
+            if not os.environ.get("RILIEVO_NO_BROWSER"):
+                webbrowser.open(url)
+            return
+        if _porta_libera(p):
+            port = p
+            break
+    if port is None:
+        print(f"Nessuna porta libera tra {start} e {start + 39}.")
+        sys.exit(1)
+    if port != start:
+        print(f"La porta {start} e' occupata da un altro programma: uso la {port}.")
     url = f"http://127.0.0.1:{port}/"
     print(f"RilievoApp {__version__} - aperta nel browser: {url}")
     print("Per chiudere: pulsante 'Esci' nella pagina, oppure chiudere questa finestra.")

@@ -11,9 +11,14 @@ a) Serve Python 3.10 o successivo. Se non c'è, scaricarlo da
    e installare il pacchetto "macOS 64-bit universal2 installer".
 b) Copiare la cartella RilievoApp dove si preferisce (es. Applicazioni o Documenti).
 c) Doppio clic su "Avvia RilievoApp.command".
-   - La PRIMA volta macOS può bloccarlo ("sviluppatore non identificato"):
-     clic destro sul file > Apri > Apri. Dalle volte successive basta il doppio clic.
+   - La PRIMA volta macOS lo blocca ("Apple non è in grado di verificare..."):
+     premere "Fine" (NON "Sposta nel Cestino"), poi Impostazioni di Sistema >
+     Privacy e sicurezza > in basso "Apri comunque". In alternativa, nel Terminale:
+        xattr -dr com.apple.quarantine <trascinare qui la cartella RilievoApp>
+     Va fatto una sola volta per Mac: gli aggiornamenti successivi non vengono bloccati.
    - Al primo avvio scarica i componenti necessari (serve internet, 2-5 minuti).
+   - Se la porta 8765 è occupata da un altro programma, l'app ne sceglie da sola
+     un'altra libera (8766, 8767...). Se l'app è già aperta, la riporta in primo piano.
 
 Windows / Parallels: doppio clic su "Avvia RilievoApp (Windows).bat"
 (serve Python da https://www.python.org/downloads/windows/ con l'opzione "Add to PATH").
