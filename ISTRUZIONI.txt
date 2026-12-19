@@ -57,7 +57,10 @@ Si apre una pagina nel browser con tre passaggi.
   sezione_XX.dxf         muri e solai sezionati, aperture, quote, altezze, foto
                          ortogonale della parte vista oltre il taglio
   prospetti.dxf          foto ortogonali di ogni fronte esterno rilevato, con aperture
-  modello.ifc            IFC4 per Allplan: muri, porte, finestre, solai, vani per piano
+  modello.ifc            IFC4 per Allplan e Dolmen: muri (asse + tipo con spessore e materiale,
+                         portanti stimati), porte, finestre, solai, vani con quantità, per piano.
+                         Allplan: File > Importa > Importa dati IFC.  Con coordinate georeferenziate
+                         il modello è portato vicino all'origine (vedi LEGGIMI.txt).
   LEGGIMI.txt            elenco vani/aperture e cose da verificare
   *_ortofoto.png         immagini richiamate dai DXF: tenerle nella stessa cartella
 

@@ -197,6 +197,7 @@ class Project:
         if "ifc" in outputs:
             self.progress(0.05 + 0.9 * k / steps, "Modello IFC")
             st = write_ifc(self.storeys, self.prm, os.path.join(out_dir, "modello.ifc"), rotate_deg=rot)
+            self.ifc_origin = st.get("origine")
             files.append("modello.ifc")
             self.log(f"  scritto modello.ifc: {st['muri']} muri, {st['porte']} porte, {st['finestre']} finestre, {st['vani']} vani")
         for S in self.storeys:
@@ -227,6 +228,17 @@ class Project:
             for o in S["openings"]:
                 L.append(f"  {o['kind']:<14} L = {o['width']:.2f}  H = {o['head'] - o['sill']:.2f}  dav. = {o['sill']:.2f}  "
                          f"({'letta in facciata' if o.get('source') == 'facciata' else 'rilevata dall interno - verificare'})")
+            L.append("")
+        if "modello.ifc" in files:
+            L.append("MODELLO IFC (Allplan, Dolmen e altri BIM)")
+            L.append("  - Muri con asse e tipo (es. 'Muratura 30 cm', 'Tramezzo 10 cm') con strato di materiale dello spessore.")
+            L.append("  - Muri 'portanti' (LoadBearing): STIMA in base allo spessore (>= 20 cm) e ai muri perimetrali: da verificare.")
+            L.append("  - Quantita' IFC: lunghezze, superfici e volumi di muri, solai e vani.")
+            o = getattr(self, "ifc_origin", None)
+            if o and any(abs(v) > 0 for v in o):
+                L.append(f"  - Coordinate grandi (georeferenziate): il modello IFC e' spostato vicino all'origine.")
+                L.append(f"    Punto 0,0,0 del modello = X {o[0]:.2f}  Y {o[1]:.2f}  Z {o[2]:.2f} della nuvola")
+                L.append("    (salvato anche nell'IFC come IfcMapConversion). I DXF restano nelle coordinate della nuvola.")
             L.append("")
         L.append("COSA VERIFICARE")
         L.append("  - Layer muri/solai PRESUNTI (arancio): spessori non rilevati, impostati a "
