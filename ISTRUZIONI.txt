@@ -50,17 +50,21 @@ Si apre una pagina nel browser con tre passaggi.
 
 3. COSA SI OTTIENE
 ------------------
-  pianta_pianoN.dxf      una per piano: muri, vani con superficie e altezza, aperture
-                         quotate, quote dei vani e d'ingombro, tracce delle sezioni,
+  pianta_pianoN.dxf      una per piano: muri, vani con superficie e altezza, serramenti
+                         con sigla (P01, F01, PF01), ante, verso di apertura e misure in cm,
+                         abaco serramenti a lato, quote dei vani e d'ingombro, tracce delle sezioni,
                          profilo grezzo della nuvola (layer A-NUVOLA-SEZ) e ortofoto
                          di sfondo (layer A-ORTOFOTO, spento)
   sezione_XX.dxf         muri e solai sezionati, aperture, quote, altezze, foto
                          ortogonale della parte vista oltre il taglio
-  prospetti.dxf          foto ortogonali di ogni fronte esterno rilevato, con aperture
+  prospetti.dxf          foto ortogonali di ogni fronte esterno rilevato, con aperture,
+                         divisione delle ante e sigle
   modello.ifc            IFC4 per Allplan e Dolmen: muri (asse + tipo con spessore e materiale,
                          portanti stimati), porte, finestre, solai, vani con quantità, per piano.
                          Allplan: File > Importa > Importa dati IFC.  Con coordinate georeferenziate
                          il modello è portato vicino all'origine (vedi LEGGIMI.txt).
+  abaco_serramenti.csv   abaco dei serramenti per Excel: sigla, tipo, ante, misure (cm),
+                         davanzale, vano verso cui apre
   LEGGIMI.txt            elenco vani/aperture e cose da verificare
   *_ortofoto.png         immagini richiamate dai DXF: tenerle nella stessa cartella
 
@@ -81,7 +85,11 @@ Copiarlo, modificarlo con il vostro standard e indicarne il percorso in
   entrambe le facce; altrimenti sono presunti (impostabili) e disegnati in arancio.
 - Le aperture lette dalla facciata (da logge/balconi/esterno) sono affidabili; quelle
   rilevate solo dall'interno vanno controllate.
-- Verso di apertura delle porte e destinazione d'uso dei vani: da completare a mano.
+- Serramenti: il numero di ante, il verso e il lato della cerniera sono PROPOSTI con regole
+  tipiche (porte verso il vano servito e non verso il disimpegno, ingressi/finestre verso
+  l'interno, anta contro l'angolo più vicino, ante in base alla larghezza). Verificarli.
+  Le ante delle finestre sono sul layer A-FINESTRE-ANTE, spegnibile.
+- Destinazione d'uso dei vani: da completare a mano.
 - Pensata per edifici con muri ortogonali. Per edifici storici con muri irregolari
   conviene usare soprattutto sezioni e ortofoto come base di ridisegno.
 - Prati e boschi (modulo Terreno) non sono ancora inclusi.

@@ -9,6 +9,7 @@
   "vani_testo":          {"nome": "A-VANI-TESTO",     "colore": 7,  "spessore": 18, "tipolinea": "CONTINUOUS"},
   "porte":               {"nome": "A-PORTE",          "colore": 4,  "spessore": 18, "tipolinea": "CONTINUOUS"},
   "finestre":            {"nome": "A-FINESTRE",       "colore": 5,  "spessore": 18, "tipolinea": "CONTINUOUS"},
+  "finestre_ante":       {"nome": "A-FINESTRE-ANTE",  "colore": 8,  "spessore": 9,  "tipolinea": "CONTINUOUS"},
   "passaggi":            {"nome": "A-PASSAGGI",       "colore": 4,  "spessore": 18, "tipolinea": "CONTINUOUS"},
   "quote":               {"nome": "A-QUOTE",          "colore": 1,  "spessore": 13, "tipolinea": "CONTINUOUS"},
   "quote_altimetriche":  {"nome": "A-QUOTE-ALT",      "colore": 1,  "spessore": 13, "tipolinea": "CONTINUOUS"},

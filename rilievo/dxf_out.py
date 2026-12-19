@@ -12,14 +12,18 @@ from shapely.geometry import LineString, Point, box
 from shapely.ops import unary_union
 
 from .geometry import Grid, iter_polys
+from .serramenti import frame, etichetta, tipo_esteso, misure_cm
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_LAYERS = os.path.join(os.path.dirname(HERE), "config", "layer.json")
 
 
 def load_layers(path=None):
-    with open(path or DEFAULT_LAYERS, encoding="utf-8") as f:
+    with open(DEFAULT_LAYERS, encoding="utf-8") as f:
         d = json.load(f)
+    if path and os.path.abspath(path) != os.path.abspath(DEFAULT_LAYERS):
+        with open(path, encoding="utf-8") as f:
+            d.update(json.load(f))   # un file layer personale vecchio eredita i layer nuovi
     return {k: v for k, v in d.items() if not k.startswith("_")}
 
 
@@ -168,6 +172,78 @@ def _window(D, rect, horiz):
         D.line((xa, yb), (xb, yb), "finestre")
 
 
+def _arc(D, c, p_closed, p_open, key):
+    """Arco di apertura di 90 gradi tra anta chiusa e anta aperta (centro sulla cerniera)."""
+    a1 = math.degrees(math.atan2(p_closed[1] - c[1], p_closed[0] - c[0])) % 360
+    a2 = math.degrees(math.atan2(p_open[1] - c[1], p_open[0] - c[0])) % 360
+    r = math.dist(c, p_open)
+    if (a2 - a1) % 360 <= 180:
+        D.msp.add_arc(c, r, a1, a2, dxfattribs={"layer": D.ly(key)})
+    else:
+        D.msp.add_arc(c, r, a2, a1, dxfattribs={"layer": D.ly(key)})
+
+
+def leaf_hinges(o, u0, u1):
+    """Cerniere delle ante: lista di (u_cerniera, verso di chiusura +1/-1, larghezza anta)."""
+    n, w = o.get("leaves", 1), u1 - u0
+    if n == 1:
+        return [(u0, 1, w)] if o.get("hinge", 0) == 0 else [(u1, -1, w)]
+    if n == 2:
+        return [(u0, 1, w / 2), (u1, -1, w / 2)]
+    return [(u0, 1, w / 3), (u0 + w / 3, 1, w / 3), (u1, -1, w / 3)]
+
+
+def draw_opening(D, o):
+    """Porta / finestra / portafinestra in pianta con ante e verso di apertura proposti."""
+    u0, u1, t0, t1, P = frame(o)
+    kind = o["kind"]
+    key = "porte" if kind == "porta" else "finestre"
+    D.line(P(u0, t0), P(u0, t1), key)
+    D.line(P(u1, t0), P(u1, t1), key)
+    if kind != "porta":
+        tm = (t0 + t1) / 2
+        for t in (tm - 0.02, tm + 0.02):
+            D.line(P(u0, t), P(u1, t), "finestre")
+    if kind == "finestra":
+        D.line(P(u0, t0), P(u1, t0), "finestre")
+        D.line(P(u0, t1), P(u1, t1), "finestre")
+    side = o.get("side", 1)
+    tf = t1 if side == 1 else t0
+    lkey = "porte" if kind == "porta" else "finestre_ante"
+    for uh, d, lw in leaf_hinges(o, u0, u1):
+        h = P(uh, tf)
+        opened = P(uh, tf + side * lw)
+        D.line(h, opened, lkey)
+        _arc(D, h, P(uh + d * lw, tf), opened, lkey)
+    tl = (t0 if side == 1 else t1) - side * 0.22
+    D.text(etichetta(o), *P((u0 + u1) / 2, tl), 0.12, "testi", rot=0 if o["horiz"] else 90)
+
+
+def abaco_dxf(D, S, x, y, h=0.16):
+    """Tabella 'abaco serramenti' del piano, con angolo in alto a sinistra in (x, y)."""
+    ops = sorted(S["openings"], key=lambda o: o.get("code", ""))
+    if not ops:
+        return
+    cols = [("Sigla", 0.0), ("Tipo", 1.0), ("L x H (cm)", 4.3), ("Dav.", 6.0), ("Apre verso", 6.9)]
+    W, rh = 10.0, h * 2.2
+    D.text(f"ABACO SERRAMENTI - PIANO {S['index']}  (proposta: ante e versi da verificare)", x, y + rh * 0.6, h * 1.2,
+           "testi", "BOTTOM_LEFT")
+    rows = [[c for c, _ in cols]]
+    for o in ops:
+        L, H, Dv = misure_cm(o)
+        rows.append([o.get("code", ""), tipo_esteso(o), f"{L} x {H}", str(Dv) if o["kind"] == "finestra" else "-",
+                     o.get("room_in", "") or "-"])
+    for i, row in enumerate(rows):
+        yy = y - i * rh
+        D.line((x, yy), (x + W, yy), "testi")
+        for (c, cx), val in zip(cols, row):
+            D.text(val, x + cx + 0.08, yy - rh / 2, h, "testi", "MIDDLE_LEFT")
+    yb = y - len(rows) * rh
+    D.line((x, yb), (x + W, yb), "testi")
+    for _, cx in cols + [("", W)]:
+        D.line((x + cx, y), (x + cx, yb), "testi")
+
+
 def opening_label(o, floor=0.0):
     if o["kind"] == "finestra":
         return f"F {o['width']:.2f}x{o['head'] - o['sill']:.2f}\\Pdav. {o['sill']:.2f}"
@@ -209,14 +285,8 @@ def write_plan(S, pts, rgb, sections, layers, prm, out_dir, fname, title, rotate
         D.text(f"{r['name']}\\PS = {r['area']:.2f} m²\\Ph = {r['h']:.2f} m", pt.x, pt.y, 0.2, "vani_testo")
     # aperture
     for o in S["openings"]:
-        xa, ya, xb, yb = o["rect"].bounds
-        if o["kind"] == "finestra":
-            _window(D, o["rect"], o["horiz"])
-        else:
-            _door(D, o["rect"], o["horiz"], o["width"], "porte" if o["kind"] == "porta" else "finestre")
-            if o["kind"] == "portafinestra":
-                _window(D, o["rect"], o["horiz"])
-        D.text(opening_label(o), (xa + xb) / 2, (ya + yb) / 2, 0.12, "testi", rot=0 if o["horiz"] else 90)
+        draw_opening(D, o)
+    abaco_dxf(D, S, x1 + 1.5, y1 - 0.5)
     for ps in S["passages"]:
         _door(D, ps["rect"], ps["horiz"], ps["width"], "passaggi", leaf=False)
         xa, ya, xb, yb = ps["rect"].bounds
@@ -336,7 +406,7 @@ def write_section(sec, storeys, pts, rgb, layers, prm, out_dir, fname):
                 for o in S["openings"]:
                     if o["rect"].intersects(seg):
                         pieces = [(0, o["sill"]), (o["head"], hs)] if o["sill"] > 0 else [(o["head"], hs)]
-                        lab = f"{'F' if o['kind'] == 'finestra' else 'PF' if o['kind'] == 'portafinestra' else 'P'} h {o['head'] - o['sill']:.2f}"
+                        lab = f"{o.get('code') or ('F' if o['kind'] == 'finestra' else 'PF' if o['kind'] == 'portafinestra' else 'P')} h {o['head'] - o['sill']:.2f}"
                         D.text(lab, (a + b) / 2, zf + (o["sill"] + o["head"]) / 2, 0.12, "testi", rot=90)
                         D.line((a, zf + o["sill"]), (b, zf + o["sill"]), "finestre")
                         D.line((a, zf + o["head"]), (b, zf + o["head"]), "finestre")
@@ -437,6 +507,12 @@ def write_facades(storeys, pts, rgb, layers, prm, out_dir, fname, axis_names):
                 pa, pb = off + ua - ulo, off + ub - ulo
                 z0, z1 = S["floor"] + o["sill"], S["floor"] + o["head"]
                 D.pline([(pa, z0), (pb, z0), (pb, z1), (pa, z1)], "finestre", close=True)
+                n = o.get("leaves", 1)
+                for k in range(1, n):
+                    D.line((pa + k * (pb - pa) / n, z0), (pa + k * (pb - pa) / n, z1), "finestre_ante")
+                if o.get("code"):
+                    L_, H_, _ = misure_cm(o)
+                    D.text(f"{o['code']} {L_}x{H_}", (pa + pb) / 2, z0 - 0.2, 0.12, "testi")
                 D.dim((pa, z1), (pb, z1), (pa, z1 + 0.3), 0)
         for S in storeys:
             D.line((off - 0.3, S["floor"]), (off + uhi - ulo + 0.3, S["floor"]), "profilo")

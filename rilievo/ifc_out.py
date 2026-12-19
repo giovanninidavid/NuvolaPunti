@@ -10,6 +10,7 @@ import ifcopenshell.api as api
 from shapely.geometry import Polygon, box as sbox
 from shapely.ops import unary_union
 
+from .serramenti import frame, tipo_esteso
 from .geometry import wall_rectangles, merge_wall_strips, iter_polys
 
 MURO_PORTANTE = 0.20   # spessore oltre il quale un muro e' considerato portante (stima)
@@ -182,9 +183,31 @@ def write_ifc(storeys, prm, path, project_name="Rilievo da nuvola di punti", rot
             else:
                 stats["finestre"] += 1
                 nm = f"Finestra {stats['finestre']:02d}"
+            if o.get("code"):
+                nm = f"{o['code']} {tipo_esteso(o)}"
             fl = run("root.create_entity", ifc_class="IfcDoor" if isdoor else "IfcWindow", name=nm)
             fl.OverallWidth = float(round(L, 3))
             fl.OverallHeight = float(round(hgt, 3))
+            fl.Tag = o.get("code") or None
+            n_ante = int(o.get("leaves", 1))
+            # sistema locale IFC: y = verso di apertura, origine sulla spalletta sinistra (guardando verso +y)
+            u0, u1, t0, t1, P = frame(o)
+            sd = o.get("side", 1)
+            ey = P(0, sd)
+            ex = (ey[1], -ey[0])
+            jl = P(u0, (t0 + t1) / 2) if ex == P(1, 0) else P(u1, (t0 + t1) / 2)
+            fm = M(jl[0] - 0.03 * ey[0], jl[1] - 0.03 * ey[1], zf + o["sill"], math.atan2(ex[1], ex[0]))
+            hinge_u = u0 if o.get("hinge", 0) == 0 else u1
+            left = (hinge_u == u0) == (ex == P(1, 0))
+            if isdoor:
+                fl.PredefinedType = "DOOR"
+                fl.OperationType = ("SINGLE_SWING_LEFT" if left else "SINGLE_SWING_RIGHT") if n_ante == 1 else "DOUBLE_DOOR_SINGLE_SWING" \
+                    if n_ante == 2 else "USERDEFINED"
+                if n_ante > 2:
+                    fl.UserDefinedOperationType = f"{n_ante} ante"
+            else:
+                fl.PredefinedType = "WINDOW"
+                fl.PartitioningType = {1: "SINGLE_PANEL", 2: "DOUBLE_PANEL_VERTICAL", 3: "TRIPLE_PANEL_VERTICAL"}[min(n_ante, 3)]
             place(fl, fm)
             run("geometry.assign_representation", product=fl, representation=box_rep(L, 0.06, hgt))
             run("spatial.assign_container", relating_structure=sto, products=[fl])
@@ -193,6 +216,8 @@ def write_ifc(storeys, prm, path, project_name="Rilievo da nuvola di punti", rot
             pset(fl, "Pset_DoorCommon" if isdoor else "Pset_WindowCommon", {"IsExternal": bool(ext)})
             run("material.assign_material", products=[fl], type="IfcMaterial", material=material("Serramento (generico)", "wood"))
             pset(fl, "Rilievo_Nuvola", {"Larghezza_m": round(L, 2), "Altezza_m": round(hgt, 2), "Davanzale_m": float(o["sill"]),
+                                        "Sigla": o.get("code", ""), "Ante": n_ante, "ApreVerso": o.get("room_in", ""),
+                                        "AntePropostaDaVerificare": True,
                                         "Origine": o.get("source", ""), "DaVerificare": o.get("source") != "facciata"})
 
         # solai: inferiore presunto al piano 0; superiore misurato se esiste il piano sopra

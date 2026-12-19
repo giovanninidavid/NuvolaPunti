@@ -229,6 +229,11 @@ async function loadResult(){
     s+=`<div style="margin-top:8px"><b>Piano ${p.piano}</b> <span class="mute">pavimento ${p.pavimento.toFixed(2)} · h ${p.altezza.toFixed(2)} m · ${p.aperture.length} aperture · ${p.passaggi} passaggi</span></div><table><tr><th>Vano</th><th class="n">m²</th><th class="n">h</th></tr>`;
     p.vani.forEach(v=>s+=`<tr><td>${v.nome} ${v.esterno?'<span class="pill">esterno</span>':''}</td><td class="n">${v.superficie.toFixed(2)}</td><td class="n">${v.h.toFixed(2)}</td></tr>`);
     s+='</table>';
+    if(p.aperture.length){
+      s+=`<details style="margin-top:6px"><summary>Serramenti proposti (${p.aperture.length}) <span class="mute">– ante e verso da verificare</span></summary><table><tr><th>Sigla</th><th>Tipo</th><th class="n">L×H cm</th><th class="n">dav.</th><th>apre verso</th></tr>`;
+      p.aperture.slice().sort((a,b)=>(a.sigla||'').localeCompare(b.sigla||'')).forEach(o=>s+=`<tr><td>${o.sigla||''}</td><td>${o.descrizione||o.tipo}</td><td class="n">${Math.round(o.larghezza*100)}×${Math.round(o.altezza*100)}</td><td class="n">${o.tipo==='finestra'?Math.round(o.davanzale*100):'–'}</td><td>${o.apre_verso||'–'}</td></tr>`);
+      s+='</table></details>';
+    }
   });
   $('riepilogo').innerHTML=s;
   const sel=$('selPiano'); sel.innerHTML=''; R.riepilogo.forEach(p=>sel.innerHTML+=`<option value="${p.piano}">Piano ${p.piano}</option>`);

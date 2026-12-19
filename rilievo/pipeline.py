@@ -1,5 +1,6 @@
 """Flusso completo: lettura -> analisi -> estrazione piani -> disegni DXF / IFC."""
 import datetime
+import math
 import os
 import time
 import numpy as np
@@ -9,6 +10,8 @@ from . import __version__
 from .io_cloud import load_cloud
 from .analysis import robust_crop, dominant_angle, refine_angle, rotate_xy, detect_levels
 from .extraction import extract_storey
+from .serramenti import classify, tipo_esteso, misure_cm, frame
+from .dxf_out import leaf_hinges
 from .dxf_out import (load_layers, write_plan, write_section, write_facades, auto_sections, ortho_image)
 from .ifc_out import write_ifc
 from .geometry import iter_polys
@@ -99,6 +102,7 @@ class Project:
             try:
                 S = extract_storey(self.pts, L, top, prm, log=self.log)
                 S["index"] = i
+                classify(S)
                 self.storeys.append(S)
             except ValueError as e:
                 self.log(f"  piano {i} saltato: {e}")
@@ -142,7 +146,21 @@ class Project:
             xa, ya, xb, yb = o["rect"].bounds
             col = (0, 170, 220, 220) if o["kind"] == "finestra" else (220, 40, 40, 220)
             dr.rectangle([tp(xa, yb), tp(xb, ya)], fill=col)
+            u0, u1, t0, t1, P = frame(o)
+            sd = o.get("side", 1)
+            tf = t1 if sd == 1 else t0
+            for uh, d, lw in leaf_hinges(o, u0, u1):
+                arc = [tp(*P(uh + d * lw * math.cos(a), tf + sd * lw * math.sin(a))) for a in np.linspace(0, math.pi / 2, 16)]
+                dr.line(arc, fill=col[:3] + (200,), width=1)
+                dr.line([tp(*P(uh, tf)), tp(*P(uh, tf + sd * lw))], fill=col[:3] + (255,), width=2)
         font = _font(14)
+        fs = _font(11)
+        for o in S["openings"]:
+            if o.get("code"):
+                u0, u1, t0, t1, P = frame(o)
+                sd = o.get("side", 1)
+                c = P((u0 + u1) / 2, (t0 if sd == 1 else t1) - sd * 0.18)
+                dr.text(tp(*c), o["code"], fill=(120, 0, 0, 255), font=fs, anchor="mm")
         for r in S["rooms"]:
             c = r["poly"].representative_point()
             dr.text(tp(c.x, c.y), f"{r['name'].split(' (')[0]}\n{r['area']:.1f} m²", fill=(0, 0, 0, 255), font=font, anchor="mm", align="center")
@@ -155,8 +173,9 @@ class Project:
             out.append(dict(
                 piano=S["index"], pavimento=round(S["floor"], 3), altezza=round(S["h"], 2),
                 vani=[dict(nome=r["name"], superficie=round(r["area"], 2), h=round(r["h"], 2), esterno=r["outdoor"]) for r in S["rooms"]],
-                aperture=[dict(tipo=o["kind"], larghezza=o["width"], altezza=round(o["head"] - o["sill"], 2), davanzale=o["sill"],
-                               origine=o.get("source", "")) for o in S["openings"]],
+                aperture=[dict(sigla=o.get("code", ""), tipo=o["kind"], descrizione=tipo_esteso(o), ante=o.get("leaves", 1),
+                               larghezza=o["width"], altezza=round(o["head"] - o["sill"], 2), davanzale=o["sill"],
+                               apre_verso=o.get("room_in", ""), origine=o.get("source", "")) for o in S["openings"]],
                 passaggi=len(S["passages"])))
         return out
 
@@ -200,12 +219,30 @@ class Project:
             self.ifc_origin = st.get("origine")
             files.append("modello.ifc")
             self.log(f"  scritto modello.ifc: {st['muri']} muri, {st['porte']} porte, {st['finestre']} finestre, {st['vani']} vani")
+        if any(S["openings"] for S in self.storeys):
+            self.write_abaco(os.path.join(out_dir, "abaco_serramenti.csv"))
+            files.append("abaco_serramenti.csv")
         for S in self.storeys:
             pv = f"anteprima_piano{S['index']}.png"
             self.preview(os.path.join(out_dir, pv), self.storeys.index(S), max_px=2400)
         self.write_readme(out_dir, files, rot)
         self.progress(1.0, "Completato")
         return files
+
+    def write_abaco(self, path):
+        """Abaco serramenti per Excel (separatore ';', misure in cm)."""
+        import csv
+        with open(path, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.writer(f, delimiter=";")
+            w.writerow(["Piano", "Sigla", "Tipo", "Ante", "Larghezza (cm)", "Altezza (cm)", "Davanzale (cm)",
+                        "Apre verso", "Dall'altro lato", "Rilevata da", "Note"])
+            for S in self.storeys:
+                for o in sorted(S["openings"], key=lambda o: o.get("code", "")):
+                    L, H, D = misure_cm(o)
+                    w.writerow([S["index"], o.get("code", ""), tipo_esteso(o), o.get("leaves", 1), L, H,
+                                D if o["kind"] == "finestra" else "", o.get("room_in", ""), o.get("room_out", ""),
+                                "facciata" if o.get("source") == "facciata" else "interno",
+                                "ante e verso proposti: verificare" + ("" if o.get("source") == "facciata" else "; misure da verificare")])
 
     def write_readme(self, out_dir, files, rot):
         L = []
@@ -226,7 +263,8 @@ class Project:
             for r in S["rooms"]:
                 L.append(f"  {r['name']:<40} S = {r['area']:7.2f} m²   h = {r['h']:.2f} m")
             for o in S["openings"]:
-                L.append(f"  {o['kind']:<14} L = {o['width']:.2f}  H = {o['head'] - o['sill']:.2f}  dav. = {o['sill']:.2f}  "
+                L.append(f"  {o.get('code', ''):<5} {tipo_esteso(o):<26} L = {o['width']:.2f}  H = {o['head'] - o['sill']:.2f}  dav. = {o['sill']:.2f}  "
+                         f"apre verso: {o.get('room_in') or '-'}  "
                          f"({'letta in facciata' if o.get('source') == 'facciata' else 'rilevata dall interno - verificare'})")
             L.append("")
         if "modello.ifc" in files:
@@ -244,7 +282,8 @@ class Project:
         L.append("  - Layer muri/solai PRESUNTI (arancio): spessori non rilevati, impostati a "
                  f"{self.prm['muro_esterno']:.2f} m (muri) e {self.prm['solaio']:.2f} m (solai).")
         L.append("  - Aperture rilevate dall'interno: posizione e dimensioni da controllare sull'ortofoto o sulla nuvola.")
-        L.append("  - Verso di apertura delle porte: convenzionale.")
+        L.append("  - Serramenti: numero di ante, verso di apertura e lato cerniera sono PROPOSTI dall'app (regole tipiche):")
+        L.append("    controllarli in sopralluogo. Abaco completo in abaco_serramenti.csv (si apre con Excel).")
         L.append("  - Nomi dei vani generici: assegnare la destinazione d'uso.")
         L.append("  - DWG: aprire i DXF in AutoCAD e 'Salva con nome' DWG, oppure ODA File Converter.")
         with open(os.path.join(out_dir, "LEGGIMI.txt"), "w", encoding="utf-8") as f:
