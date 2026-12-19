@@ -14,6 +14,7 @@ import stat
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -50,21 +51,32 @@ def local_version():
         return "0"
 
 
-def ssl_ctx():
+def ssl_contexts():
+    """Certificati: prima quelli di certifi (Python di python.org su Mac), poi quelli di sistema."""
+    out = []
     try:
         import certifi  # presente nell'ambiente dell'app
-        return ssl.create_default_context(cafile=certifi.where())
+        out.append(ssl.create_default_context(cafile=certifi.where()))
     except Exception:
-        return ssl.create_default_context()
+        pass
+    out.append(ssl.create_default_context())
+    return out
 
 
 def get(url, token, raw=False, timeout=15):
     h = {"User-Agent": "RilievoApp-updater", "Accept": "application/vnd.github.raw" if raw else "application/vnd.github+json"}
     if token:
         h["Authorization"] = f"Bearer {token}"
-    req = urllib.request.Request(url, headers=h)
-    with urllib.request.urlopen(req, timeout=timeout, context=ssl_ctx()) as r:
-        return r.read()
+    err = None
+    for ctx in ssl_contexts():
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout, context=ctx) as r:
+                return r.read()
+        except urllib.error.HTTPError:
+            raise
+        except Exception as e:  # certificato non riconosciuto: prova il successivo
+            err = e
+    raise err
 
 
 def config():
