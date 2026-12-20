@@ -50,7 +50,8 @@ class Drawing:
         ds.dxf.dimexe = 0.12 * k
         ds.dxf.dimdle = 0.0
         ds.dxf.dimgap = 0.04 * k
-        ds.dxf.dimdec = 2
+        ds.dxf.dimdec = 0
+        ds.dxf.dimlfac = 100.0     # disegno in metri, quote scritte in centimetri
         ds.dxf.dimtad = 1
         ds.dxf.dimtmove = 2       # testo spostabile senza spostare la linea di quota
         ds.dxf.dimlunit = 2
@@ -353,7 +354,7 @@ def exterior_dims(D, S, env, prm, gap0=0.9, step=0.75):
                 if b - a < 0.005:
                     continue
                 loc = None
-                if b - a < 0.65 * k:              # quote corte vicine: testo alternato sotto la linea
+                if b - a < 0.45 * k:              # quote corte vicine: testo alternato sotto la linea
                     if short_prev:
                         # dal lato opposto a quello normale del testo (sopra per le orizzontali, a sinistra per le verticali)
                         loc = pt((a + b) / 2, d - 0.24 * k if horiz else d + 0.24 * k)
@@ -406,7 +407,7 @@ def write_plan(S, pts, rgb, sections, layers, prm, out_dir, fname, title, rotate
     for ps in S["passages"]:
         _door(D, ps["rect"], ps["horiz"], ps["width"], "passaggi", leaf=False)
         xa, ya, xb, yb = ps["rect"].bounds
-        D.text(f"P {ps['width']:.2f}", (xa + xb) / 2, (ya + yb) / 2, 0.12, "testi", rot=0 if ps["horiz"] else 90)
+        D.text(f"P {ps['width'] * 100:.0f}", (xa + xb) / 2, (ya + yb) / 2, 0.12, "testi", rot=0 if ps["horiz"] else 90)
     # quote interne dei vani (vicino ai muri, per non coprire i testi)
     for r in S["rooms"]:
         P_ = r["poly"]

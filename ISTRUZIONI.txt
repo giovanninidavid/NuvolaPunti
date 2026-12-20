@@ -57,6 +57,7 @@ Si apre una pagina nel browser con tre passaggi.
                            1) infissi: interassi (oppure pieni e vuoti, scelta al passo 3)
                            2) muri e tramezzi: spessori dei muri e larghezze dei vani
                            3) misura esterna totale
+                         Tutte le quote sono scritte in CENTIMETRI (il disegno resta in metri).
                          profilo grezzo della nuvola (layer A-NUVOLA-SEZ) e ortofoto
                          di sfondo (layer A-ORTOFOTO, spento)
   sezione_XX.dxf         muri e solai sezionati, aperture, quote, altezze, foto
