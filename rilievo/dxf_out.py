@@ -45,14 +45,16 @@ class Drawing:
         ds.dxf.dimtxt = 0.18 * k
         ds.dxf.dimasz = 0.08 * k
         ds.dxf.dimtsz = 0.06 * k
-        ds.dxf.dimexo = 0.05 * k
-        ds.dxf.dimexe = 0.08 * k
+        # stile di studio: linee di richiamo corte (trattino che attraversa la linea di quota)
+        ds.dxf.dimexo = 0.0
+        ds.dxf.dimexe = 0.12 * k
+        ds.dxf.dimdle = 0.0
         ds.dxf.dimgap = 0.04 * k
         ds.dxf.dimdec = 2
         ds.dxf.dimtad = 1
         ds.dxf.dimtmove = 2       # testo spostabile senza spostare la linea di quota
         ds.dxf.dimlunit = 2
-        ds.dxf.dimdsep = ord(",")
+        ds.dxf.dimdsep = ord(".")
         ds.dxf.dimclrd = 1
         ds.dxf.dimclre = 1
         ds.dxf.dimzin = 0
@@ -351,13 +353,15 @@ def exterior_dims(D, S, env, prm, gap0=0.9, step=0.75):
                 if b - a < 0.005:
                     continue
                 loc = None
-                if b - a < 0.45 * k:              # quote corte vicine: testo alternato sotto la linea
+                if b - a < 0.65 * k:              # quote corte vicine: testo alternato sotto la linea
                     if short_prev:
-                        loc = pt((a + b) / 2, d + sg * 0.26 * k)
+                        # dal lato opposto a quello normale del testo (sopra per le orizzontali, a sinistra per le verticali)
+                        loc = pt((a + b) / 2, d - 0.24 * k if horiz else d + 0.24 * k)
                     short_prev = not short_prev
                 else:
                     short_prev = False
-                D.dim(pt(a, edge + sg * 0.15 * k), pt(b, edge + sg * 0.15 * k), pt(a, d), 0 if horiz else 90, location=loc)
+                # origine del richiamo appena prima della linea di quota: resta solo un trattino corto
+                D.dim(pt(a, d - sg * 0.12 * k), pt(b, d - sg * 0.12 * k), pt(a, d), 0 if horiz else 90, location=loc)
     return gap0 + step * 2
 
 
