@@ -131,6 +131,7 @@
     <div class="grid2" style="margin-top:10px">
       <div><label>Scala</label><select id="scala"><option value="100">1:100</option><option value="50">1:50</option><option value="200">1:200</option></select></div>
       <div><label>Quota di taglio della pianta (m dal pavimento)</label><input type="number" step="0.05" id="quota_taglio"></div>
+      <div><label>Quote esterne degli infissi</label><select id="quote_infissi"><option value="interassi">interassi (assi degli infissi)</option><option value="luci">pieni e vuoti (spallette)</option></select></div>
     </div>
     <label>Elaborati</label>
     <div class="row" style="flex-wrap:wrap;gap:14px">
@@ -170,7 +171,7 @@ async function api(url, body){
 }
 function params(){
   const p={voxel:parseFloat($('voxel').value), allinea:$('allinea').value==='1', scala:parseInt($('scala').value),
-           coordinate_originali:$('coord').checked};
+           coordinate_originali:$('coord').checked, quote_infissi:$('quote_infissi').value};
   P_KEYS.forEach(k=>{const v=parseFloat($(k).value); if(!isNaN(v)) p[k]=v;});
   return p;
 }
@@ -181,6 +182,7 @@ async function init(){
   const pr=i.prefs||{}, d=Object.assign({}, i.defaults, pr.parametri||{});
   P_KEYS.forEach(k=>$(k).value=d[k]);
   $('scala').value=d.scala; $('voxel').value=d.voxel; $('coord').checked=d.coordinate_originali!==false;
+  $('quote_infissi').value=d.quote_infissi||'interassi';
   if(pr.ultimo_file) $('path').value=pr.ultimo_file;
   const n=pr.nomi_lati||{}; ['O','E','S','N'].forEach(k=>{ if(n[k]) $('n'+k).value=n[k]; });
   if(pr.file_layer) $('layer').value=pr.file_layer;

@@ -19,11 +19,13 @@ def main(argv=None):
     ap.add_argument("--solaio", type=float, default=0.30)
     ap.add_argument("--layer", help="file JSON dei layer")
     ap.add_argument("--no-allinea", action="store_true")
+    ap.add_argument("--quote-infissi", choices=["interassi", "luci"], default="interassi",
+                    help="prima linea delle quote esterne: interassi degli infissi o pieni e vuoti")
     a = ap.parse_args(argv)
     for path in a.nuvole:
         pr = Project(log=print, progress=lambda f, m="": None)
         pr.prm.update(scala=a.scala, quota_taglio=a.taglio, voxel=a.voxel, muro_esterno=a.muro_esterno,
-                      solaio=a.solaio, allinea=not a.no_allinea)
+                      solaio=a.solaio, allinea=not a.no_allinea, quote_infissi=a.quote_infissi)
         pr.load(path)
         pr.analyze()
         out = a.out if (a.out and len(a.nuvole) == 1) else os.path.join(a.out or os.path.dirname(os.path.abspath(path)),

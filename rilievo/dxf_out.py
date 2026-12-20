@@ -50,6 +50,7 @@ class Drawing:
         ds.dxf.dimgap = 0.04 * k
         ds.dxf.dimdec = 2
         ds.dxf.dimtad = 1
+        ds.dxf.dimtmove = 2       # testo spostabile senza spostare la linea di quota
         ds.dxf.dimlunit = 2
         ds.dxf.dimdsep = ord(",")
         ds.dxf.dimclrd = 1
@@ -88,9 +89,9 @@ class Drawing:
             t.dxf.rotation = rot
         return t
 
-    def dim(self, p1, p2, base, angle):
+    def dim(self, p1, p2, base, angle, location=None, key="quote"):
         d = self.msp.add_linear_dim(base=base, p1=p1, p2=p2, angle=angle, dimstyle="QUOTE_RILIEVO",
-                                    dxfattribs={"layer": self.ly("quote")})
+                                    location=location, dxfattribs={"layer": self.ly(key)})
         d.render()
 
     def image(self, fn, w_px, h_px, insert, size, key="ortofoto", visible=True):
@@ -250,6 +251,116 @@ def opening_label(o, floor=0.0):
     return f"{'P' if o['kind'] == 'porta' else 'PF'} {o['width']:.2f}x{o['head']:.2f}"
 
 
+def _outward_edges(poly, n, min_len=0.05):
+    """Lati del poligono (anello esterno) la cui normale uscente e' n. -> lista di (p0, p1)."""
+    from shapely.geometry.polygon import orient
+    ring = list(orient(poly, 1.0).exterior.coords)
+    out = []
+    for p0, p1 in zip(ring[:-1], ring[1:]):
+        dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+        L = math.hypot(dx, dy)
+        if L < min_len:
+            continue
+        nx, ny = dy / L, -dx / L
+        if nx * n[0] + ny * n[1] > 0.98:
+            out.append((p0, p1))
+    return out
+
+
+def _uniq(vals, tol=0.015, keep=()):
+    """Valori ordinati senza doppioni: quelli entro tol diventano uno solo (si preferiscono i 'keep')."""
+    vals = sorted(vals)
+    groups = []
+    for v in vals:
+        if groups and v - groups[-1][0] <= tol:
+            groups[-1].append(v)
+        else:
+            groups.append([v])
+    out = []
+    for g in groups:
+        kk = [v for v in g if any(abs(v - q) < 1e-9 for q in keep)]
+        out.append(kk[0] if kk else sum(g) / len(g))
+    return out
+
+
+def exterior_dims(D, S, env, prm, gap0=0.9, step=0.75):
+    """Quote esterne su tre linee per ogni lato dell'edificio (dall'interno verso l'esterno):
+    1) infissi (interassi o luci), 2) muri e tramezzi, 3) misura totale.
+    Restituisce lo spazio occupato oltre l'ingombro (m)."""
+    k = D.k
+    gap0, step = gap0 * k, step * k
+    bx0, by0, bx1, by1 = env.bounds
+    polys = [g for g in iter_polys(env) if g.area > 0.5]
+    indoor = [r for r in S["rooms"] if not r["outdoor"]]
+    modo = prm.get("quote_infissi", "interassi")
+    mx = prm.get("muro_max", 0.80) + 0.15
+    for n in ((0, -1), (0, 1), (-1, 0), (1, 0)):
+        horiz = n[1] != 0                        # quote orizzontali (lati sud/nord)
+        A = (lambda p: p[0]) if horiz else (lambda p: p[1])
+        lo, hi = (bx0, bx1) if horiz else (by0, by1)
+        edge = {(0, -1): by0, (0, 1): by1, (-1, 0): bx0, (1, 0): bx1}[n]
+        sg = n[0] + n[1]
+
+        def pt(a, d):
+            return (a, d) if horiz else (d, a)
+
+        def visible(m):
+            far = (m[0] + n[0] * 200, m[1] + n[1] * 200)
+            st = (m[0] + n[0] * 0.02, m[1] + n[1] * 0.02)
+            return not LineString([st, far]).intersects(env)
+        # facciata vista da questo lato
+        corners = [lo, hi]
+        for g in polys:
+            for p0, p1 in _outward_edges(g, n, 0.50):
+                m = ((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2)
+                if visible(m):
+                    corners += [A(p0), A(p1)]
+        # muri e tramezzi: facce dei vani affacciati sulla facciata (tra vano e esterno solo muro)
+        walls = list(corners)
+        for r in indoor:
+            others = [q["poly"].buffer(-0.01) for q in S["rooms"] if q is not r]
+            for p0, p1 in _outward_edges(r["poly"].simplify(0.02), n, 0.40):
+                m = ((p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2)
+                seg = LineString([(m[0] + n[0] * 0.01, m[1] + n[1] * 0.01), (m[0] + n[0] * mx, m[1] + n[1] * mx)])
+                if seg.intersection(env).length > mx - 0.12:
+                    continue                     # non si arriva all'esterno: muro interno
+                if any(seg.intersects(o) for o in others):
+                    continue
+                walls += [A(p0), A(p1)]
+        # infissi sulla facciata di questo lato
+        inf = [lo, hi]
+        for o in S["openings"]:
+            if not o.get("exterior") or o["horiz"] != horiz:
+                continue
+            if -o.get("side", 1) != sg:
+                continue                         # apertura rivolta dall'altra parte
+            u0, u1 = (o["rect"].bounds[0], o["rect"].bounds[2]) if horiz else (o["rect"].bounds[1], o["rect"].bounds[3])
+            inf += [(u0 + u1) / 2] if modo == "interassi" else [u0, u1]
+        chains = []
+        ends = (lo, hi)
+        if len(_uniq(inf, 0.02, ends)) > 2:
+            chains.append(_uniq(inf, 0.02, ends))
+        wl = _uniq(walls, 0.05, ends)
+        if len(wl) > 2:
+            chains.append(wl)
+        chains.append([lo, hi])
+        for i, ch in enumerate(chains):
+            d = edge + sg * (gap0 + step * i)
+            short_prev = False
+            for a, b in zip(ch[:-1], ch[1:]):
+                if b - a < 0.005:
+                    continue
+                loc = None
+                if b - a < 0.45 * k:              # quote corte vicine: testo alternato sotto la linea
+                    if short_prev:
+                        loc = pt((a + b) / 2, d + sg * 0.26 * k)
+                    short_prev = not short_prev
+                else:
+                    short_prev = False
+                D.dim(pt(a, edge + sg * 0.15 * k), pt(b, edge + sg * 0.15 * k), pt(a, d), 0 if horiz else 90, location=loc)
+    return gap0 + step * 2
+
+
 def write_plan(S, pts, rgb, sections, layers, prm, out_dir, fname, title, rotate_deg=0.0):
     D = Drawing(layers, prm["scala"])
     zf = S["floor"]
@@ -286,7 +397,8 @@ def write_plan(S, pts, rgb, sections, layers, prm, out_dir, fname, title, rotate
     # aperture
     for o in S["openings"]:
         draw_opening(D, o)
-    abaco_dxf(D, S, x1 + 1.5, y1 - 0.5)
+    _env = unary_union([S["allw"]] + [r["poly"] for r in S["rooms"] if not r["outdoor"]]).bounds
+    abaco_dxf(D, S, max(x1, _env[2] + 2.4 * D.k) + 1.5, y1 - 0.5)
     for ps in S["passages"]:
         _door(D, ps["rect"], ps["horiz"], ps["width"], "passaggi", leaf=False)
         xa, ya, xb, yb = ps["rect"].bounds
@@ -307,11 +419,10 @@ def write_plan(S, pts, rgb, sections, layers, prm, out_dir, fname, title, rotate
             s = min(segs, key=lambda s: s.distance(c_))
             (a1, b1), (a2, b2) = s.coords[0], s.coords[-1]
             D.dim((a1, b1), (a2, b2), (a1, b1), 0 if horiz else 90)
-    # quote d'ingombro
+    # quote esterne su tre linee (infissi, muri e tramezzi, totale) per ogni lato
     env = unary_union([S["allw"]] + [r["poly"] for r in S["rooms"] if not r["outdoor"]])
     bx0, by0, bx1, by1 = env.bounds
-    D.dim((bx0, by0), (bx1, by0), (bx0, by0 - 1.0), 0)
-    D.dim((bx1, by0), (bx1, by1), (bx1 + 1.0, by0), 90)
+    ext = exterior_dims(D, S, env, prm)
     # tracce di sezione
     for sec in sections:
         if sec["axis"] == "y":
@@ -324,7 +435,7 @@ def write_plan(S, pts, rgb, sections, layers, prm, out_dir, fname, title, rotate
             D.text(sec["name"], e[0] + d[0] * 1.4, e[1] + d[1] * 1.4, 0.35, "linee_sezione")
     D.text(f"{title}  -  quota di taglio {fmt_z(prm['quota_taglio'])} m dal pavimento  -  scala 1:{prm['scala']}\\P"
            f"Pavimento a quota {fmt_z(zf)} (riferimento nuvola). Tratteggio arancio = spessori presunti, da verificare.",
-           bx0, by0 - 2.2, 0.3, "testi", "TOP_LEFT")
+           bx0, by0 - ext - 0.8 * D.k, 0.3, "testi", "TOP_LEFT")
     D.save(os.path.join(out_dir, fname), rotate_deg)
 
 

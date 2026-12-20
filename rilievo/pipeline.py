@@ -42,6 +42,7 @@ DEFAULTS = dict(
     tolleranza_soffitto=0.40,
     allinea=True,          # raddrizza i muri sugli assi
     coordinate_originali=True,  # riporta i disegni nel sistema della nuvola
+    quote_infissi="interassi",  # prima linea delle quote esterne: "interassi" o "luci" (pieni e vuoti)
 )
 
 

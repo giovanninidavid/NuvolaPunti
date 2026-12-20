@@ -52,7 +52,11 @@ Si apre una pagina nel browser con tre passaggi.
 ------------------
   pianta_pianoN.dxf      una per piano: muri, vani con superficie e altezza, serramenti
                          con sigla (P01, F01, PF01), ante, verso di apertura e misure in cm,
-                         abaco serramenti a lato, quote dei vani e d'ingombro, tracce delle sezioni,
+                         abaco serramenti a lato, quote interne dei vani, tracce delle sezioni,
+                         QUOTE ESTERNE SU TRE LINEE per ogni lato (dal disegno verso l'esterno):
+                           1) infissi: interassi (oppure pieni e vuoti, scelta al passo 3)
+                           2) muri e tramezzi: spessori dei muri e larghezze dei vani
+                           3) misura esterna totale
                          profilo grezzo della nuvola (layer A-NUVOLA-SEZ) e ortofoto
                          di sfondo (layer A-ORTOFOTO, spento)
   sezione_XX.dxf         muri e solai sezionati, aperture, quote, altezze, foto
