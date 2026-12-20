@@ -149,7 +149,21 @@ def install(zbytes):
     shutil.rmtree(tmp, ignore_errors=True)
 
 
+def fix_permissions():
+    """Rende eseguibili i .command (il permesso si perde se lo ZIP passa da Dropbox, chiavette, ecc.)."""
+    if os.name == "nt":
+        return
+    for fn in os.listdir(APP):
+        if fn.endswith(".command"):
+            p = os.path.join(APP, fn)
+            try:
+                os.chmod(p, os.stat(p).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            except OSError:
+                pass
+
+
 def main():
+    fix_permissions()
     if "--token" in sys.argv:
         save_token()
         return 0
