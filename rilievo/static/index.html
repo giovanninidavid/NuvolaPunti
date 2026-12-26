@@ -250,15 +250,15 @@ let attesaNuvola=false, ultimaNuvola='';
 async function salvaNuvola(){
   const r=await api('/api/salva_nuvola',{risoluzione:parseFloat($('resNuvola').value)});
   if(!r.ok){ alert(r.errore||'Elaborazione già in corso'); return; }
-  attesaNuvola=true; $('salvaMsg').textContent='Salvataggio in corso...'; poll();
+  attesaNuvola=true; $('salvaMsg').textContent='Salvataggio in corso... (con nuvole grandi può volerci qualche minuto; alla fine si apre il Finder)'; poll();
 }
 async function mostraNuvola(){
   attesaNuvola=false;
   const r=await api('/api/salva_nuvola');
-  if(!r.path){ $('salvaMsg').innerHTML='<span class="err">Salvataggio non riuscito</span>'; return; }
+  if(!r.path){ $('salvaMsg').innerHTML='<span class="err">Salvataggio non riuscito: '+String(r.errore||'').replace(/</g,'&lt;')+'</span>'; return; }
   ultimaNuvola=r.path;
   $('salvaMsg').innerHTML=`<span class="okmsg">Salvata: ${r.punti.toLocaleString('it-IT')} punti, ${r.mb} MB</span><br><span class="mute">${r.path.replace(/</g,'&lt;')}</span> `+
-    `<button onclick="api('/api/apri',{path:ultimaNuvola})">Mostra nel Finder</button>`;
+    `<button onclick="api('/api/apri',{path:ultimaNuvola})">Mostra di nuovo nel Finder</button>`;
 }
 async function ricalcola(){
   const piani=leggiPiani();

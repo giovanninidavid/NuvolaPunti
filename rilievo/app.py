@@ -272,13 +272,34 @@ def salva_nuvola():
     STATE["salvata"] = None
 
     def job():
-        STATE["salvata"] = pr.save_reduced(path, res)
+        try:
+            r = pr.save_reduced(path, res)
+        except OSError as e:
+            # cartella non scrivibile (disco esterno, cartella sincronizzata...): si salva sulla Scrivania
+            alt = os.path.join(os.path.expanduser("~"), "Desktop", os.path.basename(path))
+            log(f"Cartella della nuvola non scrivibile ({e}): salvo sulla Scrivania")
+            r = pr.save_reduced(alt, res)
+        STATE["salvata"] = r
+        mostra_file(r["path"])
     return jsonify(ok=run_job(job, STATE["stage"]), path=path)
+
+
+def mostra_file(path):
+    """Apre la cartella del file con il file selezionato (Finder su Mac)."""
+    try:
+        if platform.system() == "Darwin":
+            subprocess.Popen(["open", "-R", path])
+        elif platform.system() == "Windows":
+            subprocess.Popen(["explorer", "/select,", path])
+        else:
+            subprocess.Popen(["xdg-open", os.path.dirname(path)])
+    except Exception as e:  # noqa
+        log(f"Impossibile aprire la cartella: {e}")
 
 
 @app.get("/api/salva_nuvola")
 def salva_nuvola_esito():
-    return jsonify(STATE.get("salvata") or {})
+    return jsonify(STATE.get("salvata") or {"errore": STATE.get("error") or "salvataggio non riuscito"})
 
 
 @app.post("/api/apri")
