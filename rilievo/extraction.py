@@ -30,18 +30,36 @@ def extract_storey(p, level, top, prm, log=print):
     # fascia dei soffitti: da (soffitto nominale - tolleranza) in su; esclude la sommità degli arredi alti
     fb0 = (z > zf - 0.08) & (z < zf + 0.06)
     floor0 = nd.binary_dilation(G.count(P[fb0][:, :2]) >= 1, iterations=2)
+    # densità della nuvola: con nuvole sfoltite (circa 1 punto ogni 2 cm) i soffitti si cercano su celle
+    # più grandi, altrimenti nessuna cella da 2 cm ha abbastanza punti per dirsi "orizzontale"
+    cf = G.count(P[fb0][:, :2])
+    dens = float(np.mean(cf[cf > 0])) if (cf > 0).any() else 4.0
+    f = 1 if dens >= 2.5 else int(np.clip(np.ceil(np.sqrt(8.0 / max(dens, 0.1))), 2, 4))
+    if f > 1:
+        log(f"  nuvola rada ({dens:.1f} punti ogni {R * 100:.0f} cm): soffitti cercati su celle da {f * R * 100:.0f} cm")
+
+    # pavimento più basso per cella (fino a 1.2 m sopra il piano): i vani rialzati rispetto alla quota
+    # del piano (es. volume su una terrazza) hanno il loro pavimento
+    lb = (z > zf - 0.1) & (z < zf + 1.2)
+    zlow = G.reduce(P[lb][:, :2], P[lb][:, 2], np.minimum, np.inf)
+
     def find_rooms(band_lo):
         up = (z > band_lo) & (z < top)
         Q = P[up]
-        zmax = G.reduce(Q[:, :2], Q[:, 2], np.maximum, -np.inf)
-        cnt = G.count(Q[:, :2])
+        qi, qj, qok = G.ij(Q[:, :2])
+        Q, qi, qj = Q[qok], qi[qok] // f, qj[qok] // f
+        Hc, Wc = -(-G.H // f), -(-G.W // f)
+        flat = qj * Wc + qi
+        zm = np.full(Hc * Wc, -np.inf)
+        np.maximum.at(zm, flat, Q[:, 2])
+        cnt = np.bincount(flat, minlength=Hc * Wc)
         # cella "soffitto" se la maggior parte dei punti sta entro 4 cm dal punto più alto
         # (le pareti hanno punti distribuiti in altezza, i soffitti no)
-        qi, qj, qok = G.ij(Q[:, :2])
-        top_pts = Q[:, 2] > zmax[qj.clip(0, G.H - 1), qi.clip(0, G.W - 1)] - 0.04
-        ctop = G.count(Q[qok & top_pts][:, :2])
-        horiz = (ctop >= 2) & (ctop >= 0.6 * cnt)
-        zceil = np.where(horiz, zmax, np.nan)
+        ctop = np.bincount(flat[Q[:, 2] > zm[flat] - 0.04], minlength=Hc * Wc)
+        hc = ((ctop >= 2) & (ctop >= 0.6 * cnt)).reshape(Hc, Wc)
+        up2 = lambda a: np.repeat(np.repeat(a, f, 0), f, 1)[:G.H, :G.W]
+        horiz = up2(hc)
+        zceil = np.where(horiz, up2(zm.reshape(Hc, Wc)), np.nan)
 
 
         # --- 2. vani: regioni coperte da soffitto, separate da muri e strozzature (porte) ---
@@ -59,12 +77,20 @@ def extract_storey(p, level, top, prm, log=print):
             for poly, msk in G.polygons(r, min_area=prm["min_room_area"]):
                 op = orthogonalize(poly)
                 hz = zceil[msk & np.isfinite(zceil)]
-                h = float(np.median(hz) - zf) if len(hz) else zc_nom - zf
-                # un vano reale ha il pavimento visibile alla quota del piano (scarta tettoie, cornicioni, rumore)
+                # un vano reale ha il pavimento visibile (scarta tettoie, cornicioni, rumore):
+                # alla quota del piano oppure, se rialzato, alla sua quota propria
                 sup = (floor0 & msk).sum() / max(msk.sum(), 1)
+                zr = zf
                 if sup < prm.get("floor_support", 0.15):
-                    continue
-                rooms.append(dict(poly=op, h=h, outdoor=False))
+                    zl = zlow[msk & np.isfinite(zlow)]
+                    if len(zl) < 50:
+                        continue
+                    zr = float(np.median(zl))
+                    sup = (np.abs(zlow[msk] - zr) < 0.06).sum() / max(msk.sum(), 1)
+                    if sup < prm.get("floor_support", 0.15) or zr < zf + 0.10:
+                        continue
+                h = float(np.median(hz) - zr) if len(hz) else zc_nom - zr
+                rooms.append(dict(poly=op, h=h, outdoor=False, floor=zr))
         return rooms, horiz, zceil
 
     rooms, horiz, zceil = find_rooms(max(zf + 1.9, zc_nom - prm.get("ceil_band", 0.40)))
@@ -128,6 +154,8 @@ def extract_storey(p, level, top, prm, log=print):
         r["stair"] = r["h"] > (zc_nom - zf) + 0.35
         if r["stair"]:
             r["name"] += " (vano scala/doppia altezza)"
+        if r.get("floor", zf) > zf + 0.10:
+            r["name"] += f" (pavimento rialzato {r['floor']:+.2f})"
 
     # --- 6. aperture ---
     def wall_span(cx, cy, horiz):

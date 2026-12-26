@@ -253,7 +253,7 @@ def write_ifc(storeys, prm, path, project_name="Rilievo da nuvola di punti", rot
                      predefined_type="EXTERNAL" if r["outdoor"] else "INTERNAL")
             sp.LongName = f"Piano {si} - {r['name']}"
             place(sp, M(0, 0, zf))
-            run("geometry.assign_representation", product=sp, representation=extrude_poly(r["poly"], 0, r["h"] if not r.get("stair") else hs))
+            run("geometry.assign_representation", product=sp, representation=extrude_poly(r["poly"], r.get("floor", zf) - zf, r["h"] if not r.get("stair") else hs))
             run("aggregate.assign_object", relating_object=sto, products=[sp])
             pset(sp, "Rilievo_Nuvola", {"Superficie_m2": round(r["area"], 2), "AltezzaNetta_m": round(r["h"], 2)})
             qto(sp, "Qto_SpaceBaseQuantities", {"NetFloorArea": r["area"], "GrossPerimeter": r["poly"].length,
