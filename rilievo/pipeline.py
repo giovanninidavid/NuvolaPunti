@@ -173,6 +173,8 @@ class Project:
             im.paste(Image.new("RGB", im.size, rgba[:3]), (0, 0), mk)
         fill(S["walls"], (60, 60, 60, 230))
         fill(S["assumed"], (245, 150, 40, 170))
+        for q in S.get("pillars", []):
+            fill(q["poly"], (20, 20, 20, 255))
         dr = ImageDraw.Draw(im, "RGBA")
         for r in S["rooms"]:
             dr.line([tp(*c) for c in r["poly"].exterior.coords], fill=(0, 150, 60, 255) if r["outdoor"] else (30, 80, 220, 255), width=2)
@@ -211,6 +213,7 @@ class Project:
                                larghezza=o["width"], altezza=round(o["head"] - o["sill"], 2), davanzale=o["sill"],
                                apre_verso=o.get("room_in", ""), origine=o.get("source", "")) for o in S["openings"]],
                 passaggi=len(S["passages"]),
+                pilastri=len(S.get("pillars", [])),
                 avviso=("Vani non riconosciuti: pianta di base (muri dalla sezione della nuvola e ortofoto), "
                         "da completare a mano. Provare a correggere le quote di questo piano." if S.get("parziale") else "")))
         return out
@@ -269,7 +272,8 @@ class Project:
             st = write_ifc(self.storeys, self.prm, os.path.join(out_dir, "modello.ifc"), rotate_deg=rot)
             self.ifc_origin = st.get("origine")
             files.append("modello.ifc")
-            self.log(f"  scritto modello.ifc: {st['muri']} muri, {st['porte']} porte, {st['finestre']} finestre, {st['vani']} vani")
+            self.log(f"  scritto modello.ifc: {st['muri']} muri, {st['porte']} porte, {st['finestre']} finestre, {st['vani']} vani"
+                     + (f", {st['pilastri']} pilastri" if st.get("pilastri") else ""))
         if any(S["openings"] for S in self.storeys):
             self.write_abaco(os.path.join(out_dir, "abaco_serramenti.csv"))
             files.append("abaco_serramenti.csv")
@@ -313,6 +317,9 @@ class Project:
             L.append(f"PIANO {S['index']}  (pavimento {S['floor']:+.2f}, altezza tipica {S['h']:.2f} m)")
             for r in S["rooms"]:
                 L.append(f"  {r['name']:<40} S = {r['area']:7.2f} m²   h = {r['h']:.2f} m")
+            for k, q in enumerate(S.get("pillars", []), 1):
+                dim = f"Ø {q['d'] * 100:.0f} cm" if q["tondo"] else f"{q['bx'] * 100:.0f} x {q['by'] * 100:.0f} cm"
+                L.append(f"  Pil.{k:<3} Pilastro {'tondo' if q['tondo'] else 'rettangolare':<14} {dim:<14} (riconosciuto dalla nuvola - verificare)")
             for o in S["openings"]:
                 L.append(f"  {o.get('code', ''):<5} {tipo_esteso(o):<26} L = {o['width']:.2f}  H = {o['head'] - o['sill']:.2f}  dav. = {o['sill']:.2f}  "
                          f"apre verso: {o.get('room_in') or '-'}  "

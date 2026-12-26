@@ -243,6 +243,16 @@ def write_ifc(storeys, prm, path, project_name="Rilievo da nuvola di punti", rot
                 pset(el, "Rilievo_Nuvola", {"SpessorePresunto": bool(pres), "Spessore_m": round(float(th), 3)})
                 qto(el, "Qto_SlabBaseQuantities", {"Depth": th, "GrossArea": g.area, "GrossVolume": g.area * th,
                                                    "Perimeter": g.length})
+        for k, q in enumerate(S.get("pillars", []), 1):
+            nm = f"Pilastro {k} " + (f"D{q['d'] * 100:.0f}" if q["tondo"] else f"{q['bx'] * 100:.0f}x{q['by'] * 100:.0f}")
+            col = run("root.create_entity", ifc_class="IfcColumn", name=nm, predefined_type="COLUMN")
+            place(col, M(0, 0, zf))
+            run("geometry.assign_representation", product=col, representation=extrude_poly(q["poly"], 0, hs))
+            run("spatial.assign_container", relating_structure=sto, products=[col])
+            pset(col, "Pset_ColumnCommon", {"LoadBearing": True, "IsExternal": False})
+            pset(col, "Rilievo_Nuvola", {"Sezione": "tonda" if q["tondo"] else "rettangolare",
+                                         "Dimensioni_cm": nm.split(" ", 2)[2], "Note": "riconosciuto dalla nuvola - verificare"})
+            stats["pilastri"] = stats.get("pilastri", 0) + 1
         for r in S["rooms"]:
             if r["outdoor"]:
                 el = run("root.create_entity", ifc_class="IfcSlab", name=f"Soletta {r['name']} (spessore presunto 0.20)", predefined_type="FLOOR")

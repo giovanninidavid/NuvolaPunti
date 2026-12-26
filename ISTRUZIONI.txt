@@ -136,3 +136,10 @@ Creare il token (una volta, valido per entrambi i Mac):
   cd RilievoApp
   ~/Library/Application\ Support/RilievoApp/venv/bin/python -m rilievo.cli nuvola1.e57 nuvola2.laz --scala 100 --taglio 1.20
 Ogni nuvola produce una cartella "<nome>_rilievo" accanto al file.
+
+PILASTRI
+    L'app riconosce i pilastri (elementi isolati, da pavimento a soffitto, sezione costante):
+    rettangolari o tondi, con le misure. In pianta sono sul layer A-PILASTRI (campitura piena)
+    con la sigla "Pil.1 45x125" o "Pil.2 Ø42"; nell'IFC sono IfcColumn portanti (utili per
+    Dolmen); nel LEGGIMI c'è l'elenco. Sono proposte da verificare: arredi alti o materiale
+    accatastato fino al soffitto possono sembrare pilastri.

@@ -262,8 +262,93 @@ def extract_storey(p, level, top, prm, log=print):
                                      rooms=(rooms[i]["name"], rooms[j]["name"])))
     log(f"  aperture: {len(openings)}  passaggi: {len(passages)}")
     hmax = float(np.median([r["h"] for r in rooms if not r["outdoor"] and not r["stair"]] or [zc_nom - zf]))
+    try:
+        pillars = find_pillars(P, zf, zc_nom, rooms, allw, known)
+    except Exception as e:  # noqa - i pilastri sono un di più: non devono bloccare il piano
+        log(f"  pilastri non cercati: {e}")
+        pillars = []
+    if pillars:
+        log(f"  pilastri: {len(pillars)} ({sum(p['tondo'] for p in pillars)} tondi)")
     return dict(floor=zf, h=hmax, rooms=rooms, walls=known, assumed=assumed, allw=allw,
-                openings=openings, passages=passages, grid=(G.x0, G.y0, G.W, G.H))
+                openings=openings, passages=passages, grid=(G.x0, G.y0, G.W, G.H), pillars=pillars)
+
+
+def find_pillars(P, zf, zc, rooms, walls, known=None, res=0.03, nb=6):
+    """Pilastri: elementi piccoli, isolati, con sezione costante dal pavimento al soffitto, dentro i vani coperti."""
+    if not rooms:
+        return []
+    cover = unary_union([r["poly"] for r in rooms]).buffer(0.05, join_style=2)
+    lo = np.array(cover.bounds[:2]) - 0.5
+    hi = np.array(cover.bounds[2:]) + 0.5
+    m = (P[:, 0] > lo[0]) & (P[:, 0] < hi[0]) & (P[:, 1] > lo[1]) & (P[:, 1] < hi[1])
+    P = P[m]
+    G = Grid(lo[0], lo[1], hi[0], hi[1], res)
+    edges = np.linspace(zf + 0.6, zc - 0.35, nb + 1)
+    if edges[-1] - edges[0] < 1.2:
+        return []
+    occ = np.zeros((G.H, G.W), np.int16)
+    areas = []
+    Qt = P[(P[:, 2] > zc - 0.40) & (P[:, 2] < zc - 0.05)]
+    near_ceiling = nd.binary_dilation(G.count(Qt[:, :2]) >= 1, iterations=2)
+    for a, b in zip(edges[:-1], edges[1:]):
+        Q = P[(P[:, 2] > a) & (P[:, 2] < b)]
+        o = nd.binary_dilation(G.count(Q[:, :2]) >= 1)
+        occ += o
+        areas.append(o)
+    # contorni chiusi (pilastro scansionato da più lati) -> pieni
+    vert = nd.binary_fill_holes(nd.binary_closing(occ >= nb - 1, iterations=2))
+    lab, n = nd.label(vert)
+    inner = cover.buffer(0.6, join_style=2)   # anche lungo il perimetro (pilastri di facciata)
+    out = []
+    for k, sl in enumerate(nd.find_objects(lab), 1):
+        mk = lab[sl] == k
+        h, w = mk.shape
+        H, W = h * res, w * res
+        if mk.sum() < 8 or max(H, W) > 1.5 or min(H, W) < 0.27 or max(H, W) / max(min(H, W), 0.05) > 4:
+            continue
+        # isolato: nient'altro di verticale nell'anello di 25 cm attorno
+        r = int(0.25 / res)
+        j0, j1 = max(sl[0].start - r, 0), min(sl[0].stop + r, G.H)
+        i0, i1 = max(sl[1].start - r, 0), min(sl[1].stop + r, G.W)
+        ring = vert[j0:j1, i0:i1].copy()
+        ring[sl[0].start - j0:sl[0].stop - j0, sl[1].start - i0:sl[1].stop - i0] &= ~mk
+        if ring.sum() > 0.10 * mk.sum():
+            continue
+        # sezione costante: in ogni fascia di quota l'ingombro è simile (gli arredi non lo sono)
+        a_ = [(nd.binary_fill_holes(o[sl]) & mk).sum() for o in areas]
+        if sum(v >= 0.6 * max(a_) for v in a_) < nb - 1:   # una fascia può essere coperta (materiale, ghiaia)
+            continue
+        # arriva al soffitto (i cumuli di materiale e gli arredi no)
+        if (near_ceiling[sl] & mk).sum() < 0.5 * mk.sum():
+            continue
+        jj, ii = np.nonzero(mk)
+        xs = G.x0 + (ii + sl[1].start + 0.5) * res
+        ys = G.y0 + (jj + sl[0].start + 0.5) * res
+        cx, cy = float((xs.min() + xs.max()) / 2), float((ys.min() + ys.max()) / 2)
+        if not inner.contains(Point(cx, cy)):
+            continue
+        # tondo o rettangolare: cerchio ai minimi quadrati sui punti della sezione
+        Q = P[(P[:, 2] > edges[1]) & (P[:, 2] < edges[-2]) & (np.abs(P[:, 0] - cx) < W / 2 + 0.03) & (np.abs(P[:, 1] - cy) < H / 2 + 0.03)]
+        tondo, d = False, max(W, H) - 0.06
+        if len(Q) > 30 and abs(W - H) < 0.10:
+            A = np.c_[2 * Q[:, 0], 2 * Q[:, 1], np.ones(len(Q))]
+            sol = np.linalg.lstsq(A, Q[:, 0] ** 2 + Q[:, 1] ** 2, rcond=None)[0]
+            rr = np.sqrt(max(sol[2] + sol[0] ** 2 + sol[1] ** 2, 0))
+            res_ = np.abs(np.hypot(Q[:, 0] - sol[0], Q[:, 1] - sol[1]) - rr)
+            if 0.125 <= rr < 0.45 and np.median(res_) < 0.02 and np.hypot(sol[0] - cx, sol[1] - cy) < 0.15:
+                tondo, cx, cy, d = True, float(sol[0]), float(sol[1]), float(2 * rr)
+        bx, by = max(W - 0.06, 0.10), max(H - 0.06, 0.10)   # tolta la dilatazione della griglia
+        shape = Point(cx, cy).buffer(d / 2, 24) if tondo else box(cx - bx / 2, cy - by / 2, cx + bx / 2, cy + by / 2)
+        if min(bx, by) > 0.80 and not tondo:   # blocchi (cavedi, canne fumarie, arredi), non pilastri
+            continue
+        # già muro: dentro un muro misurato (cavedi, canne fumarie) o spalletta sottile sul filo di un muro
+        if walls is not None and not walls.is_empty:
+            fa = shape.intersection(walls).area / shape.area
+            fk = shape.intersection(known).area / shape.area if known is not None and not known.is_empty else 0
+            if not tondo and (fk > 0.5 or (fa > 0.5 and min(bx, by) < 0.30)):
+                continue
+        out.append(dict(x=cx, y=cy, tondo=tondo, d=round(d, 2) if tondo else None, bx=round(bx, 2), by=round(by, 2), poly=shape))
+    return out
 
 
 def fallback_storey(p, level, top, cut=1.20, reason=""):
@@ -288,7 +373,7 @@ def fallback_storey(p, level, top, cut=1.20, reason=""):
     best = max(groups, key=lambda g: sum(q.area for q in parts if q.intersects(g)))
     walls = unary_union([q for q in parts if q.intersects(best)]).buffer(0)
     return dict(floor=zf, h=float(level["ceiling"] - zf), rooms=[], walls=walls, assumed=Polygon(), allw=walls,
-                openings=[], passages=[], grid=(G.x0, G.y0, G.W, G.H), parziale=reason or "vani non riconosciuti")
+                openings=[], passages=[], pillars=[], grid=(G.x0, G.y0, G.W, G.H), parziale=reason or "vani non riconosciuti")
 
 
 def _facade_openings(P, zf, rooms, allw, wall_span):

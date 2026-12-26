@@ -394,6 +394,12 @@ def write_plan(S, pts, rgb, sections, layers, prm, out_dir, fname, title, rotate
     assumed = S["assumed"].difference(ou) if ou else S["assumed"]
     D.poly(known, "muri_sezionati", hatch="muri_riempimento", hcolor=8)
     D.poly(assumed, "muri_presunti", hatch="muri_presunti", hcolor=30, pattern="ANSI31")
+    # pilastri (riconosciuti dalla nuvola: elementi isolati da pavimento a soffitto)
+    for k, q in enumerate(S.get("pillars", []), 1):
+        D.poly(q["poly"], "pilastri", hatch="pilastri_riempimento", hcolor=8)
+        lab = f"Pil.{k} Ø{q['d'] * 100:.0f}" if q["tondo"] else f"Pil.{k} {q['bx'] * 100:.0f}x{q['by'] * 100:.0f}"
+        b_ = q["poly"].bounds
+        D.text(lab, q["x"], b_[3] + 0.18 * D.k, 0.10, "testi")
     # vani
     for r in S["rooms"]:
         D.poly(r["poly"], "vani")
