@@ -106,6 +106,12 @@
       Se manca un piano, aggiungilo con le sue quote.</div>
     <div class="row" style="margin-top:8px"><button onclick="aggiungiPiano()">+ Aggiungi piano</button><button class="pri" onclick="ricalcola()">Ricalcola con queste quote</button></div>
     <div id="riepilogo" style="margin-top:10px"></div>
+    <div class="row" style="margin-top:12px;align-items:center;gap:8px">
+      <button onclick="salvaNuvola()">Salva nuvola sfoltita</button>
+      <select id="resNuvola" style="width:auto"><option value="0.02">2 cm</option><option value="0.03">3 cm</option><option value="0.05">5 cm</option></select>
+      <span class="mute" style="font-size:12px">file LAZ leggero, per inviarlo o archiviarlo</span>
+    </div>
+    <div id="salvaMsg" style="font-size:13px;margin-top:4px"></div>
   </div>
 </div>
 
@@ -240,6 +246,20 @@ function disegnaProfilo(){
   [zl,zh].forEach(z=>g+=`<text x="2" y="${Math.min(H-2,Math.max(9,Y(z)+(z===zl?-2:9)))}" font-size="9" fill="#888">${z.toFixed(1)}</text>`);
   sv.innerHTML=g;
 }
+let attesaNuvola=false, ultimaNuvola='';
+async function salvaNuvola(){
+  const r=await api('/api/salva_nuvola',{risoluzione:parseFloat($('resNuvola').value)});
+  if(!r.ok){ alert(r.errore||'Elaborazione già in corso'); return; }
+  attesaNuvola=true; $('salvaMsg').textContent='Salvataggio in corso...'; poll();
+}
+async function mostraNuvola(){
+  attesaNuvola=false;
+  const r=await api('/api/salva_nuvola');
+  if(!r.path){ $('salvaMsg').innerHTML='<span class="err">Salvataggio non riuscito</span>'; return; }
+  ultimaNuvola=r.path;
+  $('salvaMsg').innerHTML=`<span class="okmsg">Salvata: ${r.punti.toLocaleString('it-IT')} punti, ${r.mb} MB</span><br><span class="mute">${r.path.replace(/</g,'&lt;')}</span> `+
+    `<button onclick="api('/api/apri',{path:ultimaNuvola})">Mostra nel Finder</button>`;
+}
 async function ricalcola(){
   const piani=leggiPiani();
   if(piani.some(l=>isNaN(l.floor)||isNaN(l.ceiling))){ alert('Completa le quote di tutti i piani.'); return; }
@@ -257,8 +277,9 @@ function poll(){
     if(s.error){ $('step').innerHTML='<span class="err">Errore: '+String(s.error).replace(/</g,'&lt;')+'</span>'; }
     if(!s.busy){
       clearInterval(polling);
-      if(s.stage!==lastStage || s.stage==='analizzato'){ if(s.stage==='analizzato') await loadResult(); }
+      if(!attesaNuvola && (s.stage!==lastStage || s.stage==='analizzato')){ if(s.stage==='analizzato') await loadResult(); }
       if(s.stage==='generato') showFiles();
+      if(attesaNuvola) mostraNuvola();
       lastStage=s.stage;
     }
   },700);

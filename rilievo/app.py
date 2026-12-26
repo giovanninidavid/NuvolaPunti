@@ -260,17 +260,38 @@ def files():
     return jsonify(cartella=STATE["out_dir"], file=STATE["files"])
 
 
+@app.post("/api/salva_nuvola")
+def salva_nuvola():
+    pr = STATE["project"]
+    if pr is None or getattr(pr, "raw_pts", None) is None:
+        return jsonify(ok=False, errore="Prima analizzare una nuvola.")
+    d = request.json or {}
+    res = float(d.get("risoluzione", 0.02))
+    base = os.path.splitext(pr.path)[0]
+    path = d.get("path") or f"{base}_sfoltita_{res * 100:.0f}cm.laz"
+    STATE["salvata"] = None
+
+    def job():
+        STATE["salvata"] = pr.save_reduced(path, res)
+    return jsonify(ok=run_job(job, STATE["stage"]), path=path)
+
+
+@app.get("/api/salva_nuvola")
+def salva_nuvola_esito():
+    return jsonify(STATE.get("salvata") or {})
+
+
 @app.post("/api/apri")
 def apri():
     path = request.json.get("path") or STATE["out_dir"]
     if not path or not os.path.exists(path):
         return jsonify(ok=False)
     if platform.system() == "Darwin":
-        subprocess.Popen(["open", path])
+        subprocess.Popen(["open", "-R", path] if os.path.isfile(path) else ["open", path])
     elif platform.system() == "Windows":
-        os.startfile(path)  # noqa
+        os.startfile(os.path.dirname(path) if os.path.isfile(path) else path)  # noqa
     else:
-        subprocess.Popen(["xdg-open", path])
+        subprocess.Popen(["xdg-open", os.path.dirname(path) if os.path.isfile(path) else path])
     return jsonify(ok=True)
 
 

@@ -74,6 +74,30 @@ class Project:
         info["tempo_lettura_s"] = round(time.time() - t, 1)
         self.raw_pts, self.rgb, self.info = p, c, info
 
+    def save_reduced(self, path, res=0.02):
+        """Salva la nuvola sfoltita (un punto ogni 'res' m) in LAZ compresso, per inviarla o archiviarla."""
+        import laspy
+        p, c = self.raw_pts, self.rgb
+        if p is None:
+            raise ValueError("Prima leggere una nuvola.")
+        lo = p.min(0)
+        k = np.floor((p - lo) / res).astype(np.int64)
+        key = (k[:, 0] * 2_000_003 + k[:, 1]) * 2_000_003 + k[:, 2]
+        _, idx = np.unique(key, return_index=True)
+        q = p[idx]
+        hdr = laspy.LasHeader(point_format=2 if c is not None else 0, version="1.2")
+        hdr.offsets = np.floor(q.min(0))
+        hdr.scales = np.array([0.001, 0.001, 0.001])
+        las = laspy.LasData(hdr)
+        las.x, las.y, las.z = q[:, 0], q[:, 1], q[:, 2]
+        if c is not None:
+            cc = c[idx].astype(np.uint16) * 257
+            las.red, las.green, las.blue = cc[:, 0], cc[:, 1], cc[:, 2]
+        las.write(path)
+        mb = os.path.getsize(path) / 1e6
+        self.log(f"Nuvola sfoltita a {res * 100:.0f} cm: {len(q):,} punti, {mb:.0f} MB -> {path}".replace(",", "."))
+        return dict(path=path, punti=int(len(q)), mb=round(mb, 1))
+
     def analyze(self, levels=None):
         p = self.raw_pts
         self.progress(0.56, "Rilevamento piani")
