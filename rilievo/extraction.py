@@ -238,6 +238,31 @@ def extract_storey(p, level, top, prm, log=print):
                 openings=openings, passages=passages, grid=(G.x0, G.y0, G.W, G.H))
 
 
+def fallback_storey(p, level, top, cut=1.20, reason=""):
+    """Piano di base quando i vani non si riconoscono: muri presi dalla sezione della nuvola alla
+    quota di taglio (come fa un disegnatore sull'ortofoto). Nessun vano, nessuna apertura."""
+    zf = level["floor"]
+    m = (p[:, 2] > zf - 0.3) & (p[:, 2] < top)
+    P = p[m]
+    if len(P) < 200:
+        raise ValueError("Troppo pochi punti nel piano.")
+    lo = P[:, :2].min(0) - 0.5
+    hi = P[:, :2].max(0) + 0.5
+    G = Grid(lo[0], lo[1], hi[0], hi[1], R)
+    zc = zf + cut
+    sl = P[(P[:, 2] > zc - 0.05) & (P[:, 2] < zc + 0.05)]
+    mask = nd.binary_closing(G.count(sl[:, :2]) >= 1, iterations=2)
+    parts = [poly for poly, _ in G.polygons(mask, min_area=0.03)]
+    if not parts:
+        raise ValueError("Nessun muro nella sezione alla quota di taglio.")
+    # tiene il gruppo principale di muri (scarta punti sparsi lontani dall'edificio)
+    groups = list(iter_polys(unary_union([q.buffer(1.0) for q in parts])))
+    best = max(groups, key=lambda g: sum(q.area for q in parts if q.intersects(g)))
+    walls = unary_union([q for q in parts if q.intersects(best)]).buffer(0)
+    return dict(floor=zf, h=float(level["ceiling"] - zf), rooms=[], walls=walls, assumed=Polygon(), allw=walls,
+                openings=[], passages=[], grid=(G.x0, G.y0, G.W, G.H), parziale=reason or "vani non riconosciuti")
+
+
 def _facade_openings(P, zf, rooms, allw, wall_span):
     """Aperture ricavate dai 'buchi' nel piano di facciata visto da logge/portici."""
     res = []

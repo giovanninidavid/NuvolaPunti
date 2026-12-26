@@ -270,7 +270,7 @@ async function loadResult(){
   renderPiani(R.piani);
   let s='';
   R.riepilogo.forEach(p=>{
-    s+=`<div style="margin-top:8px"><b>Piano ${p.piano}</b> <span class="mute">pavimento ${p.pavimento.toFixed(2)} · h ${p.altezza.toFixed(2)} m · ${p.aperture.length} aperture · ${p.passaggi} passaggi</span></div><table><tr><th>Vano</th><th class="n">m²</th><th class="n">h</th></tr>`;
+    s+=`<div style="margin-top:8px"><b>Piano ${p.piano}</b> <span class="mute">pavimento ${p.pavimento.toFixed(2)} · h ${p.altezza.toFixed(2)} m · ${p.aperture.length} aperture · ${p.passaggi} passaggi</span></div>${p.avviso?`<div class="err" style="font-size:12px;margin:4px 0">⚠ ${p.avviso}</div>`:''}<table><tr><th>Vano</th><th class="n">m²</th><th class="n">h</th></tr>`;
     p.vani.forEach(v=>s+=`<tr><td>${v.nome} ${v.esterno?'<span class="pill">esterno</span>':''}</td><td class="n">${v.superficie.toFixed(2)}</td><td class="n">${v.h.toFixed(2)}</td></tr>`);
     s+='</table>';
     if(p.aperture.length){

@@ -446,12 +446,14 @@ def write_plan(S, pts, rgb, sections, layers, prm, out_dir, fname, title, rotate
 
 def auto_sections(storeys):
     """Due sezioni automatiche nel vano interno più grande: una per direzione."""
-    S = storeys[0]
-    ind = [r for r in S["rooms"] if not r["outdoor"]] or S["rooms"]
-    big = max(ind, key=lambda r: r["area"])
-    c = big["poly"].representative_point()
     env = unary_union([s["allw"] for s in storeys] + [r["poly"] for s in storeys for r in s["rooms"]])
     bx = env.bounds
+    S = next((s for s in storeys if s["rooms"]), storeys[0])
+    ind = [r for r in S["rooms"] if not r["outdoor"]] or S["rooms"]
+    if ind:
+        c = max(ind, key=lambda r: r["area"])["poly"].representative_point()
+    else:
+        c = env.centroid   # nessun vano riconosciuto: sezioni nel centro dell'ingombro
     return [dict(name="A", axis="y", val=round(c.y, 2), lo=bx[0] - 0.8, hi=bx[2] + 0.8, look=1),
             dict(name="B", axis="x", val=round(c.x, 2), lo=bx[1] - 0.8, hi=bx[3] + 0.8, look=-1)]
 

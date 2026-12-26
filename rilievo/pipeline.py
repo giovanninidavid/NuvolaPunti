@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw, ImageFont
 from . import __version__
 from .io_cloud import load_cloud
 from .analysis import robust_crop, dominant_angle, refine_angle, rotate_xy, detect_levels, height_profile
-from .extraction import extract_storey
+from .extraction import extract_storey, fallback_storey
 from .serramenti import classify, tipo_esteso, misure_cm, frame
 from .dxf_out import leaf_hinges
 from .dxf_out import (load_layers, write_plan, write_section, write_facades, auto_sections, ortho_image)
@@ -108,7 +108,14 @@ class Project:
                 classify(S)
                 self.storeys.append(S)
             except ValueError as e:
-                self.log(f"  piano {i} saltato: {e}")
+                # il piano non si perde: pianta di base dalla sezione della nuvola, da completare a mano
+                try:
+                    S = fallback_storey(self.pts, L, top, cut=self.prm["quota_taglio"], reason=str(e))
+                    S["index"] = i
+                    self.storeys.append(S)
+                    self.log(f"  piano {i}: vani non riconosciuti ({e}) -> pianta di base dalla sezione della nuvola")
+                except ValueError as e2:
+                    self.log(f"  piano {i} saltato: {e2}")
         if not self.storeys:
             raise RuntimeError("Nessun piano estratto. Controllare le quote di pavimento e soffitto.")
         if not self.sections:
@@ -179,7 +186,9 @@ class Project:
                 aperture=[dict(sigla=o.get("code", ""), tipo=o["kind"], descrizione=tipo_esteso(o), ante=o.get("leaves", 1),
                                larghezza=o["width"], altezza=round(o["head"] - o["sill"], 2), davanzale=o["sill"],
                                apre_verso=o.get("room_in", ""), origine=o.get("source", "")) for o in S["openings"]],
-                passaggi=len(S["passages"])))
+                passaggi=len(S["passages"]),
+                avviso=("Vani non riconosciuti: pianta di base (muri dalla sezione della nuvola e ortofoto), "
+                        "da completare a mano. Provare a correggere le quote di questo piano." if S.get("parziale") else "")))
         return out
 
     # ---------- 3. generazione elaborati ----------
