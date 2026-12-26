@@ -1,0 +1,18 @@
+#!/bin/bash
+# Icona di RilievoApp: apre "Avvia RilievoApp.command" nel Terminale.
+# Funziona sia dentro la cartella RilievoApp sia spostata altrove (es. in Applicazioni):
+# in quel caso usa la cartella registrata dall'ultimo avvio.
+HERE="$(cd "$(dirname "$0")/../../.." && pwd)"
+CFG="$HOME/Library/Application Support/RilievoApp/cartella_app.txt"
+DIR=""
+if [ -f "$HERE/Avvia RilievoApp.command" ]; then
+  DIR="$HERE"
+elif [ -f "$CFG" ] && [ -f "$(cat "$CFG")/Avvia RilievoApp.command" ]; then
+  DIR="$(cat "$CFG")"
+fi
+if [ -z "$DIR" ]; then
+  osascript -e 'display alert "RilievoApp" message "Non trovo la cartella RilievoApp. Avvia una volta \"Avvia RilievoApp.command\" dalla cartella, oppure tieni questa icona dentro la cartella RilievoApp."' >/dev/null 2>&1
+  exit 1
+fi
+chmod +x "$DIR/Avvia RilievoApp.command" 2>/dev/null
+open -a Terminal "$DIR/Avvia RilievoApp.command"

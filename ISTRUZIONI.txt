@@ -20,6 +20,12 @@ c) Doppio clic su "Avvia RilievoApp.command".
    - Se la porta 8765 è occupata da un altro programma, l'app ne sceglie da sola
      un'altra libera (8766, 8767...). Se l'app è già aperta, la riporta in primo piano.
 
+d) ICONA: nella cartella c'è "RilievoApp.app" con la sua icona. Trascinatela nel Dock
+   (si avvia con un clic) oppure, per averla sulla Scrivania, tasto destro > "Crea alias"
+   e spostate l'alias. Si può anche spostare in Applicazioni, dopo aver avviato almeno una
+   volta "Avvia RilievoApp.command". La prima volta macOS la blocca come il .command:
+   Impostazioni di Sistema > Privacy e sicurezza > "Apri comunque".
+
 Windows / Parallels: doppio clic su "Avvia RilievoApp (Windows).bat"
 (serve Python da https://www.python.org/downloads/windows/ con l'opzione "Add to PATH").
 

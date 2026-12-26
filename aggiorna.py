@@ -143,7 +143,7 @@ def install(zbytes):
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             tmpdst = dst + ".tmp_upd"
             shutil.copy2(os.path.join(dirpath, fn), tmpdst)
-            if fn.endswith(".command") or fn.endswith(".sh"):
+            if fn.endswith(".command") or fn.endswith(".sh") or ("Contents" + os.sep + "MacOS") in r:
                 os.chmod(tmpdst, os.stat(tmpdst).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
             os.replace(tmpdst, dst)
     shutil.rmtree(tmp, ignore_errors=True)
@@ -153,13 +153,15 @@ def fix_permissions():
     """Rende eseguibili i .command (il permesso si perde se lo ZIP passa da Dropbox, chiavette, ecc.)."""
     if os.name == "nt":
         return
-    for fn in os.listdir(APP):
-        if fn.endswith(".command"):
-            p = os.path.join(APP, fn)
-            try:
-                os.chmod(p, os.stat(p).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-            except OSError:
-                pass
+    mac = os.path.join(APP, "RilievoApp.app", "Contents", "MacOS")
+    files = [os.path.join(APP, fn) for fn in os.listdir(APP) if fn.endswith(".command")]
+    if os.path.isdir(mac):
+        files += [os.path.join(mac, fn) for fn in os.listdir(mac)]
+    for p in files:
+        try:
+            os.chmod(p, os.stat(p).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        except OSError:
+            pass
 
 
 def main():

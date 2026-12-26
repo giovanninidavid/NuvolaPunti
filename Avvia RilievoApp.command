@@ -40,6 +40,7 @@ DATA="$HOME/Library/Application Support/RilievoApp"
 [ "$(uname)" != "Darwin" ] && DATA="$HOME/.local/share/RilievoApp"
 VENV="$DATA/venv"
 mkdir -p "$DATA"
+pwd > "$DATA/cartella_app.txt"   # per l'icona RilievoApp.app, anche se spostata in Applicazioni
 
 pip_install() {
   "$VENV/bin/python" -m pip install --upgrade pip >/dev/null 2>&1
