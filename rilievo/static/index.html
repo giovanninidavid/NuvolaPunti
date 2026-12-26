@@ -98,8 +98,13 @@
   <div class="card off" id="c2">
     <h2><span class="num">2</span> Piani e vani riconosciuti</h2>
     <div class="mute" id="angolo"></div>
-    <table id="tPiani"></table>
-    <div class="row" style="margin-top:8px"><button onclick="ricalcola()">Ricalcola con queste quote</button></div>
+    <div style="display:flex;gap:10px;align-items:flex-start">
+      <div style="flex:1"><table id="tPiani"></table></div>
+      <div title="Profilo delle quote: i picchi sono pavimenti e soffitti"><svg id="profilo" width="120" height="190"></svg></div>
+    </div>
+    <div class="mute" style="font-size:12px">Il grafico mostra dove la nuvola ha superfici orizzontali: i picchi sono pavimenti e soffitti.
+      Se manca un piano, aggiungilo con le sue quote.</div>
+    <div class="row" style="margin-top:8px"><button onclick="aggiungiPiano()">+ Aggiungi piano</button><button class="pri" onclick="ricalcola()">Ricalcola con queste quote</button></div>
     <div id="riepilogo" style="margin-top:10px"></div>
   </div>
 </div>
@@ -199,8 +204,45 @@ async function analizza(){
   const r = await api('/api/analizza',{path:$('path').value, parametri:params()});
   if(!r.ok) alert(r.errore||'Elaborazione già in corso'); else poll();
 }
+function rigaPiano(i,l){
+  return `<tr data-i="${i}"><td>${i}</td><td><input class="f" type="number" step="0.01" value="${l.floor}" oninput="disegnaProfilo()"></td><td><input class="c" type="number" step="0.01" value="${l.ceiling}" oninput="disegnaProfilo()"></td>`+
+    `<td><button title="Togli questo piano" onclick="togliPiano(this)" style="padding:4px 9px">×</button></td></tr>`;
+}
+function renderPiani(lv){
+  let h='<tr><th>Piano</th><th>Pavimento (m)</th><th>Soffitto (m)</th><th></th></tr>';
+  lv.forEach((l,i)=>h+=rigaPiano(i,l));
+  $('tPiani').innerHTML=h; disegnaProfilo();
+}
+function leggiPiani(){
+  return [...document.querySelectorAll('#tPiani tr[data-i]')].map(tr=>({floor:parseFloat(tr.querySelector('.f').value), ceiling:parseFloat(tr.querySelector('.c').value)}));
+}
+function aggiungiPiano(){
+  const lv=leggiPiani(); const last=lv[lv.length-1];
+  const f=last? +(last.ceiling+0.30).toFixed(2) : 0, c=+(f+2.70).toFixed(2);
+  lv.push({floor:f, ceiling:c}); renderPiani(lv);
+}
+function togliPiano(btn){
+  const lv=leggiPiani(); if(lv.length<=1){ alert('Serve almeno un piano.'); return; }
+  lv.splice(parseInt(btn.closest('tr').dataset.i),1); renderPiani(lv);
+}
+function disegnaProfilo(){
+  const sv=$('profilo'); if(!sv||!R||!R.profilo) return;
+  const P=R.profilo, W=120, H=190, z0=P.z[0], z1=P.z[P.z.length-1];
+  const lv=leggiPiani(); const zl=Math.min(z0,...lv.map(l=>l.floor)), zh=Math.max(z1,...lv.map(l=>l.ceiling));
+  const Y=z=>H-6-(z-zl)/(zh-zl||1)*(H-12);
+  let g='<rect x="0" y="0" width="120" height="190" fill="#f6f7f9"/>';
+  P.z.forEach((z,i)=>{ const w=Math.sqrt(P.n[i])*(W-40); g+=`<rect x="34" y="${Y(z)-1}" width="${w.toFixed(1)}" height="2" fill="#7d8da6"/>`; });
+  lv.forEach((l,i)=>{
+    g+=`<line x1="30" x2="${W}" y1="${Y(l.floor)}" y2="${Y(l.floor)}" stroke="#1d6fe0" stroke-width="1.5"/>`;
+    g+=`<line x1="30" x2="${W}" y1="${Y(l.ceiling)}" y2="${Y(l.ceiling)}" stroke="#e08a1d" stroke-width="1.5" stroke-dasharray="3 2"/>`;
+    g+=`<text x="2" y="${Y(l.floor)+4}" font-size="10" fill="#1d6fe0">P${i}</text>`;
+  });
+  [zl,zh].forEach(z=>g+=`<text x="2" y="${Math.min(H-2,Math.max(9,Y(z)+(z===zl?-2:9)))}" font-size="9" fill="#888">${z.toFixed(1)}</text>`);
+  sv.innerHTML=g;
+}
 async function ricalcola(){
-  const piani=[...document.querySelectorAll('#tPiani tr[data-i]')].map(tr=>({floor:tr.querySelector('.f').value, ceiling:tr.querySelector('.c').value}));
+  const piani=leggiPiani();
+  if(piani.some(l=>isNaN(l.floor)||isNaN(l.ceiling))){ alert('Completa le quote di tutti i piani.'); return; }
   const r = await api('/api/ricalcola',{piani, parametri:params(), allinea:$('allinea').value==='1'});
   if(!r.ok) alert(r.errore||'Elaborazione già in corso'); else poll();
 }
@@ -212,7 +254,7 @@ function poll(){
     $('step').textContent=s.step||'';
     $('log').textContent=s.log.join('\n')||'Pronto.'; $('log').scrollTop=1e9;
     $('bAnalizza').disabled=s.busy; $('bGenera').disabled=s.busy;
-    if(s.error){ $('step').innerHTML='<span class="err">Errore</span>'; }
+    if(s.error){ $('step').innerHTML='<span class="err">Errore: '+String(s.error).replace(/</g,'&lt;')+'</span>'; }
     if(!s.busy){
       clearInterval(polling);
       if(s.stage!==lastStage || s.stage==='analizzato'){ if(s.stage==='analizzato') await loadResult(); }
@@ -225,9 +267,7 @@ async function loadResult(){
   R = await api('/api/risultato'); if(!R.ok) return;
   $('c2').classList.remove('off'); $('c3').classList.remove('off');
   $('angolo').textContent=`Rotazione dei muri rilevata: ${R.angolo.toFixed(2)}° · punti utilizzati: ${(R.info.punti_utili||0).toLocaleString('it-IT')} · colore: ${R.info.colore?'sì':'no'}`;
-  let h='<tr><th>Piano</th><th>Pavimento (m)</th><th>Soffitto (m)</th></tr>';
-  R.piani.forEach((l,i)=>h+=`<tr data-i="${i}"><td>${i}</td><td><input class="f" type="number" step="0.01" value="${l.floor}"></td><td><input class="c" type="number" step="0.01" value="${l.ceiling}"></td></tr>`);
-  $('tPiani').innerHTML=h;
+  renderPiani(R.piani);
   let s='';
   R.riepilogo.forEach(p=>{
     s+=`<div style="margin-top:8px"><b>Piano ${p.piano}</b> <span class="mute">pavimento ${p.pavimento.toFixed(2)} · h ${p.altezza.toFixed(2)} m · ${p.aperture.length} aperture · ${p.passaggi} passaggi</span></div><table><tr><th>Vano</th><th class="n">m²</th><th class="n">h</th></tr>`;

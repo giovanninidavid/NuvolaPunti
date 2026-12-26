@@ -130,7 +130,36 @@ def detect_levels(p, bin_=0.02, min_height=2.0, max_height=6.0):
             continue
         levels.append(dict(floor=round(float(zf), 3), ceiling=round(float(zc), 3)))
         used.update(range(i, j + 1))
+    # piani senza soffitto piano (sottotetti, tetti inclinati, soffitto non rilevato):
+    # un pavimento netto poco sopra il soffitto dell'ultimo piano, con nuvola alta almeno min_height sopra
+    if levels and peaks:
+        top_pts = np.percentile(z, 99.5)
+        strong = max(pr for _, pr in peaks)
+        while True:
+            last = levels[-1]["ceiling"]
+            fl = [(zz, pr) for zz, pr in peaks if last + 0.05 <= zz <= last + 1.2 and pr >= 0.2 * strong]
+            if not fl:
+                break
+            zf = max(fl, key=lambda t: t[1])[0]
+            if top_pts - zf < min_height * 0.8:
+                break
+            above = z[(z > zf + 0.3) & (z < zf + max_height)]
+            zc = float(np.percentile(above, 99)) if len(above) else zf + min_height
+            levels.append(dict(floor=round(float(zf), 3), ceiling=round(min(zc, zf + max_height), 3),
+                               soffitto_stimato=True))
     if not levels:
         # fallback: piano unico tra 2° e 98° percentile
         levels = [dict(floor=round(float(np.percentile(z, 2)), 3), ceiling=round(float(np.percentile(z, 98)), 3))]
     return levels, peaks
+
+
+def height_profile(p, bin_=0.05, max_bins=400):
+    """Profilo delle quote per l'interfaccia: numero di punti per fascia di quota (normalizzato 0-1)."""
+    z = p[:, 2]
+    lo, hi = np.percentile(z, 0.05), np.percentile(z, 99.95)
+    if hi - lo > bin_ * max_bins:
+        bin_ = (hi - lo) / max_bins
+    h, e = np.histogram(z, bins=np.arange(lo, hi + bin_, bin_))
+    h = h.astype(float)
+    m = h.max() if h.size and h.max() > 0 else 1.0
+    return dict(z=[round(float(v), 3) for v in (e[:-1] + e[1:]) / 2], n=[round(float(v / m), 4) for v in h])

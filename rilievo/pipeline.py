@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from . import __version__
 from .io_cloud import load_cloud
-from .analysis import robust_crop, dominant_angle, refine_angle, rotate_xy, detect_levels
+from .analysis import robust_crop, dominant_angle, refine_angle, rotate_xy, detect_levels, height_profile
 from .extraction import extract_storey
 from .serramenti import classify, tipo_esteso, misure_cm, frame
 from .dxf_out import leaf_hinges
@@ -78,8 +78,10 @@ class Project:
         p = self.raw_pts
         self.progress(0.56, "Rilevamento piani")
         self.levels = levels or detect_levels(p)[0]
+        self.profilo = height_profile(p)
         for i, L in enumerate(self.levels):
-            self.log(f"  piano {i}: pavimento {L['floor']:+.2f}  soffitto {L['ceiling']:+.2f}  (h {L['ceiling'] - L['floor']:.2f})")
+            nota = "  (soffitto non piano: stimato dal punto piu' alto)" if L.get("soffitto_stimato") else ""
+            self.log(f"  piano {i}: pavimento {L['floor']:+.2f}  soffitto {L['ceiling']:+.2f}  (h {L['ceiling'] - L['floor']:.2f}){nota}")
         self.progress(0.6, "Orientamento muri")
         L0 = self.levels[0]
         self.angle = 0.0

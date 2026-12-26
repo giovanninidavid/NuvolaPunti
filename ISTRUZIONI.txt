@@ -48,6 +48,10 @@ Si apre una pagina nel browser con tre passaggi.
     riconosciuto bene, correggere i valori e premere "Ricalcola con queste quote".
     Più piani nella stessa nuvola: i pulsanti "Piano 0 · ...", "Piano 1 · ..." sopra la
     pianta mostrano un piano alla volta.
+    Se manca un piano: "+ Aggiungi piano", scrivere pavimento e soffitto (aiutandosi con il
+    grafico delle quote accanto alla tabella: i picchi sono pavimenti e soffitti), poi
+    "Ricalcola con queste quote". "×" toglie un piano. Per sottotetti e solai inclinati
+    il soffitto può essere indicato al punto più alto.
 
  3  SEZIONI ED ELABORATI
     Le sezioni A-A e B-B sono proposte in automatico. Per aggiungerne:

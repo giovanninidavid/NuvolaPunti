@@ -28,42 +28,51 @@ def extract_storey(p, level, top, prm, log=print):
 
     # --- 1. soffitti: celle con superficie orizzontale alta ---
     # fascia dei soffitti: da (soffitto nominale - tolleranza) in su; esclude la sommità degli arredi alti
-    up = (z > max(zf + 1.9, zc_nom - prm.get("ceil_band", 0.40))) & (z < top)
-    Q = P[up]
-    zmax = G.reduce(Q[:, :2], Q[:, 2], np.maximum, -np.inf)
-    cnt = G.count(Q[:, :2])
-    # cella "soffitto" se la maggior parte dei punti sta entro 4 cm dal punto più alto
-    # (le pareti hanno punti distribuiti in altezza, i soffitti no)
-    qi, qj, qok = G.ij(Q[:, :2])
-    top_pts = Q[:, 2] > zmax[qj.clip(0, G.H - 1), qi.clip(0, G.W - 1)] - 0.04
-    ctop = G.count(Q[qok & top_pts][:, :2])
-    horiz = (ctop >= 2) & (ctop >= 0.6 * cnt)
-    zceil = np.where(horiz, zmax, np.nan)
-
     fb0 = (z > zf - 0.08) & (z < zf + 0.06)
     floor0 = nd.binary_dilation(G.count(P[fb0][:, :2]) >= 1, iterations=2)
+    def find_rooms(band_lo):
+        up = (z > band_lo) & (z < top)
+        Q = P[up]
+        zmax = G.reduce(Q[:, :2], Q[:, 2], np.maximum, -np.inf)
+        cnt = G.count(Q[:, :2])
+        # cella "soffitto" se la maggior parte dei punti sta entro 4 cm dal punto più alto
+        # (le pareti hanno punti distribuiti in altezza, i soffitti no)
+        qi, qj, qok = G.ij(Q[:, :2])
+        top_pts = Q[:, 2] > zmax[qj.clip(0, G.H - 1), qi.clip(0, G.W - 1)] - 0.04
+        ctop = G.count(Q[qok & top_pts][:, :2])
+        horiz = (ctop >= 2) & (ctop >= 0.6 * cnt)
+        zceil = np.where(horiz, zmax, np.nan)
 
-    # --- 2. vani: regioni coperte da soffitto, separate da muri e strozzature (porte) ---
-    mk = nd.binary_closing(horiz, iterations=1)
-    mk = nd.binary_opening(mk, structure=np.ones((7, 7)))
-    mk = nd.binary_fill_holes(mk)
-    dist = nd.distance_transform_edt(mk) * R
-    seeds, ns = nd.label(dist > prm["door_split"] / 2)
-    lab = watershed(-dist, seeds, mask=mk)
-    rooms = []
-    for k in range(1, ns + 1):
-        r = nd.binary_opening(lab == k, structure=np.ones((9, 9)))
-        if r.sum() * R * R < prm["min_room_area"]:
-            continue
-        for poly, msk in G.polygons(r, min_area=prm["min_room_area"]):
-            op = orthogonalize(poly)
-            hz = zceil[msk & np.isfinite(zceil)]
-            h = float(np.median(hz) - zf) if len(hz) else zc_nom - zf
-            # un vano reale ha il pavimento visibile alla quota del piano (scarta tettoie, cornicioni, rumore)
-            sup = (floor0 & msk).sum() / max(msk.sum(), 1)
-            if sup < prm.get("floor_support", 0.15):
+
+        # --- 2. vani: regioni coperte da soffitto, separate da muri e strozzature (porte) ---
+        mk = nd.binary_closing(horiz, iterations=1)
+        mk = nd.binary_opening(mk, structure=np.ones((7, 7)))
+        mk = nd.binary_fill_holes(mk)
+        dist = nd.distance_transform_edt(mk) * R
+        seeds, ns = nd.label(dist > prm["door_split"] / 2)
+        lab = watershed(-dist, seeds, mask=mk)
+        rooms = []
+        for k in range(1, ns + 1):
+            r = nd.binary_opening(lab == k, structure=np.ones((9, 9)))
+            if r.sum() * R * R < prm["min_room_area"]:
                 continue
-            rooms.append(dict(poly=op, h=h, outdoor=False))
+            for poly, msk in G.polygons(r, min_area=prm["min_room_area"]):
+                op = orthogonalize(poly)
+                hz = zceil[msk & np.isfinite(zceil)]
+                h = float(np.median(hz) - zf) if len(hz) else zc_nom - zf
+                # un vano reale ha il pavimento visibile alla quota del piano (scarta tettoie, cornicioni, rumore)
+                sup = (floor0 & msk).sum() / max(msk.sum(), 1)
+                if sup < prm.get("floor_support", 0.15):
+                    continue
+                rooms.append(dict(poly=op, h=h, outdoor=False))
+        return rooms, horiz, zceil
+
+    rooms, horiz, zceil = find_rooms(max(zf + 1.9, zc_nom - prm.get("ceil_band", 0.40)))
+    if not rooms:
+        # soffitti inclinati / sottotetti / soffitto stimato: coperture cercate da 1.5 m sopra il pavimento
+        rooms, horiz, zceil = find_rooms(zf + 1.5)
+        if rooms:
+            log("  soffitto non piano (falde o sottotetto): vani cercati da 1.50 m sopra il pavimento")
     if not rooms:
         raise ValueError("Nessun vano riconosciuto: la nuvola contiene i soffitti?")
     log(f"  vani riconosciuti: {len(rooms)}")

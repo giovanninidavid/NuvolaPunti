@@ -176,7 +176,12 @@ def ricalcola():
 
     def job():
         if levels:
-            pr.levels = [dict(floor=float(l["floor"]), ceiling=float(l["ceiling"])) for l in levels]
+            lv = sorted((dict(floor=float(l["floor"]), ceiling=float(l["ceiling"])) for l in levels),
+                        key=lambda l: l["floor"])
+            for l in lv:
+                if l["ceiling"] <= l["floor"] + 1.0:
+                    raise ValueError(f"Piano a {l['floor']:+.2f}: il soffitto deve stare almeno 1 m sopra il pavimento.")
+            pr.levels = lv
         pr.sections = []
         if reset_angle:
             pr.prm["allinea"] = bool(d.get("allinea"))
@@ -200,6 +205,7 @@ def risultato():
     if pr is None or not pr.storeys:
         return jsonify(ok=False)
     return jsonify(ok=True, info=pr.info, angolo=pr.angle, piani=pr.levels, riepilogo=pr.summary(),
+                   profilo=getattr(pr, "profilo", None),
                    sezioni=pr.sections, anteprime={k: {kk: vv for kk, vv in v.items() if kk != "file"} for k, v in STATE["previews"].items()},
                    limiti=bounds(pr), parametri=pr.prm,
                    cartella_suggerita=os.path.splitext(pr.path)[0] + "_rilievo")
