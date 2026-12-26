@@ -351,6 +351,60 @@ def find_pillars(P, zf, zc, rooms, walls, known=None, res=0.03, nb=6):
     return out
 
 
+def find_terraces(P, zf, rooms_here, rooms_below, res=0.06, min_area=3.0):
+    """Terrazze scoperte: pavimento senza copertura sopra i vani del piano inferiore.
+    Più livelli (es. terrazza e fascia a prato rialzata): ognuno con la sua quota."""
+    below = unary_union([r["poly"] for r in rooms_below if not r["outdoor"]])
+    if below.is_empty:
+        return []
+    foot = below.buffer(0.6, join_style=2)
+    b = foot.bounds
+    Q = P[(P[:, 0] > b[0]) & (P[:, 0] < b[2]) & (P[:, 1] > b[1]) & (P[:, 1] < b[3])]
+    G = Grid(b[0], b[1], b[2], b[3], res)
+    cov = nd.binary_dilation(G.count(Q[(Q[:, 2] > zf + 2.0) & (Q[:, 2] < zf + 6.0)][:, :2]) >= 2, iterations=2)
+    free = G.raster(foot) & ~cov
+    if rooms_here:
+        free &= ~G.raster(unary_union([r["poly"] for r in rooms_here]).buffer(0.10, join_style=2))
+    lb = (Q[:, 2] > zf - 0.10) & (Q[:, 2] < zf + 0.90)
+    zl = G.reduce(Q[lb][:, :2], Q[lb][:, 2], np.minimum, np.inf)
+    ok = free & np.isfinite(zl)
+    if ok.sum() * res * res < min_area:
+        return []
+    # livelli: picchi della distribuzione delle quote del piano di calpestio
+    h, e = np.histogram(zl[ok], bins=np.arange(zf - 0.10, zf + 0.95, 0.05))
+    levels = []
+    for k in np.argsort(h)[::-1]:
+        if h[k] * res * res < min_area:
+            break
+        zc_ = (e[k] + e[k + 1]) / 2
+        if all(abs(zc_ - l) > 0.15 for l in levels):
+            levels.append(zc_)
+    out, used = [], np.zeros_like(ok)
+    for lv in sorted(levels):
+        t = ok & (np.abs(zl - lv) < 0.10) & ~used
+        t = nd.binary_closing(t, iterations=3) & free & ~used
+        t = nd.binary_fill_holes(nd.binary_opening(t, structure=np.ones((9, 9))))
+        used |= t
+        for poly, msk in G.polygons(t, min_area=min_area):
+            g = orthogonalize(poly.simplify(0.05))
+            if g.is_valid and g.area >= min_area:
+                zz = zl[msk & np.isfinite(zl)]
+                out.append(dict(poly=g, area=g.area, z=float(np.median(zz)) if len(zz) else lv))
+    out.sort(key=lambda t: -t["area"])
+    # piccole fasce di raccordo (scarpate, gradini) tra due terrazze: scartate
+    keep = []
+    for t in out:
+        nb_ = [k for k in keep if k["poly"].distance(t["poly"]) < 0.25]
+        if t["area"] < 10.0 and nb_:
+            continue
+        else:
+            keep.append(t)
+    out = [t for t in keep if t["poly"].geom_type == "Polygon" and t["poly"].is_valid]
+    for k, t in enumerate(out, 1):
+        t["name"] = f"Terrazza scoperta {k}"
+    return out
+
+
 def fallback_storey(p, level, top, cut=1.20, reason=""):
     """Piano di base quando i vani non si riconoscono: muri presi dalla sezione della nuvola alla
     quota di taglio (come fa un disegnatore sull'ortofoto). Nessun vano, nessuna apertura."""

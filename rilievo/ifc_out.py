@@ -243,6 +243,14 @@ def write_ifc(storeys, prm, path, project_name="Rilievo da nuvola di punti", rot
                 pset(el, "Rilievo_Nuvola", {"SpessorePresunto": bool(pres), "Spessore_m": round(float(th), 3)})
                 qto(el, "Qto_SlabBaseQuantities", {"Depth": th, "GrossArea": g.area, "GrossVolume": g.area * th,
                                                    "Perimeter": g.length})
+        for t in S.get("terraces", []):
+            sp = run("root.create_entity", ifc_class="IfcSpace", name=t["name"], predefined_type="EXTERNAL")
+            sp.LongName = f"Piano {si} - {t['name']} (senza copertura)"
+            place(sp, M(0, 0, zf))
+            run("geometry.assign_representation", product=sp, representation=extrude_poly(t["poly"], t["z"] - zf, 1.0))
+            run("aggregate.assign_object", relating_object=sto, products=[sp])
+            pset(sp, "Rilievo_Nuvola", {"Superficie_m2": round(t["area"], 2), "Quota_m": round(t["z"], 2), "Copertura": "nessuna"})
+            qto(sp, "Qto_SpaceBaseQuantities", {"NetFloorArea": t["area"], "GrossPerimeter": t["poly"].length})
         for k, q in enumerate(S.get("pillars", []), 1):
             nm = f"Pilastro {k} " + (f"D{q['d'] * 100:.0f}" if q["tondo"] else f"{q['bx'] * 100:.0f}x{q['by'] * 100:.0f}")
             col = run("root.create_entity", ifc_class="IfcColumn", name=nm, predefined_type="COLUMN")

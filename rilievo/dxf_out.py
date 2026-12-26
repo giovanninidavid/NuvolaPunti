@@ -394,6 +394,11 @@ def write_plan(S, pts, rgb, sections, layers, prm, out_dir, fname, title, rotate
     assumed = S["assumed"].difference(ou) if ou else S["assumed"]
     D.poly(known, "muri_sezionati", hatch="muri_riempimento", hcolor=8)
     D.poly(assumed, "muri_presunti", hatch="muri_presunti", hcolor=30, pattern="ANSI31")
+    # terrazze scoperte
+    for t in S.get("terraces", []):
+        D.poly(t["poly"], "terrazze")
+        c = t["poly"].representative_point()
+        D.text(f"{t['name']}\\PS = {t['area']:.2f} m²\\Pquota {t['z']:+.2f}", c.x, c.y, 0.2, "vani_testo")
     # pilastri (riconosciuti dalla nuvola: elementi isolati da pavimento a soffitto)
     for k, q in enumerate(S.get("pillars", []), 1):
         D.poly(q["poly"], "pilastri", hatch="pilastri_riempimento", hcolor=8)

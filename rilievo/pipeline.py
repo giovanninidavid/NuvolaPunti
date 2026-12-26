@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw, ImageFont
 from . import __version__
 from .io_cloud import load_cloud
 from .analysis import robust_crop, dominant_angle, refine_angle, rotate_xy, detect_levels, height_profile
-from .extraction import extract_storey, fallback_storey
+from .extraction import extract_storey, fallback_storey, find_terraces
 from .serramenti import classify, tipo_esteso, misure_cm, frame
 from .dxf_out import leaf_hinges
 from .dxf_out import (load_layers, write_plan, write_section, write_facades, auto_sections, ortho_image)
@@ -130,6 +130,16 @@ class Project:
                 S = extract_storey(self.pts, L, top, prm, log=self.log)
                 S["index"] = i
                 classify(S)
+                S["terraces"] = []
+                if self.storeys and self.storeys[-1]["rooms"]:
+                    try:
+                        zf = L["floor"]
+                        Pt = self.pts[(self.pts[:, 2] > zf - 0.3) & (self.pts[:, 2] < zf + 6.5)]
+                        S["terraces"] = find_terraces(Pt, zf, S["rooms"], self.storeys[-1]["rooms"])
+                    except Exception as e:  # noqa - le terrazze sono un di più
+                        self.log(f"  terrazze non cercate: {e}")
+                    for t in S["terraces"]:
+                        self.log(f"  {t['name']}: {t['area']:.1f} m² a quota {t['z']:+.2f}")
                 self.storeys.append(S)
             except ValueError as e:
                 # il piano non si perde: pianta di base dalla sezione della nuvola, da completare a mano
@@ -175,6 +185,8 @@ class Project:
         fill(S["assumed"], (245, 150, 40, 170))
         for q in S.get("pillars", []):
             fill(q["poly"], (20, 20, 20, 255))
+        for t in S.get("terraces", []):
+            fill(t["poly"], (60, 170, 90, 60))
         dr = ImageDraw.Draw(im, "RGBA")
         for r in S["rooms"]:
             dr.line([tp(*c) for c in r["poly"].exterior.coords], fill=(0, 150, 60, 255) if r["outdoor"] else (30, 80, 220, 255), width=2)
@@ -200,6 +212,9 @@ class Project:
         for r in S["rooms"]:
             c = r["poly"].representative_point()
             dr.text(tp(c.x, c.y), f"{r['name'].split(' (')[0]}\n{r['area']:.1f} m²", fill=(0, 0, 0, 255), font=font, anchor="mm", align="center")
+        for t in S.get("terraces", []):
+            c = t["poly"].representative_point()
+            dr.text(tp(c.x, c.y), f"{t['name']}\n{t['area']:.1f} m²", fill=(0, 100, 40, 255), font=font, anchor="mm", align="center")
         im.save(out_png)
         return dict(x0=x0, y0=y1, res=res, w=im.size[0], h=im.size[1])
 
@@ -208,7 +223,8 @@ class Project:
         for S in self.storeys:
             out.append(dict(
                 piano=S["index"], pavimento=round(S["floor"], 3), altezza=round(S["h"], 2),
-                vani=[dict(nome=r["name"], superficie=round(r["area"], 2), h=round(r["h"], 2), esterno=r["outdoor"]) for r in S["rooms"]],
+                vani=[dict(nome=r["name"], superficie=round(r["area"], 2), h=round(r["h"], 2), esterno=r["outdoor"]) for r in S["rooms"]]
+                     + [dict(nome=f"{t['name']} (quota {t['z']:+.2f})", superficie=round(t["area"], 2), h=0, esterno=True) for t in S.get("terraces", [])],
                 aperture=[dict(sigla=o.get("code", ""), tipo=o["kind"], descrizione=tipo_esteso(o), ante=o.get("leaves", 1),
                                larghezza=o["width"], altezza=round(o["head"] - o["sill"], 2), davanzale=o["sill"],
                                apre_verso=o.get("room_in", ""), origine=o.get("source", "")) for o in S["openings"]],
@@ -317,6 +333,8 @@ class Project:
             L.append(f"PIANO {S['index']}  (pavimento {S['floor']:+.2f}, altezza tipica {S['h']:.2f} m)")
             for r in S["rooms"]:
                 L.append(f"  {r['name']:<40} S = {r['area']:7.2f} m²   h = {r['h']:.2f} m")
+            for t in S.get("terraces", []):
+                L.append(f"  {t['name']:<40} S = {t['area']:7.2f} m²   quota {t['z']:+.2f} (senza copertura)")
             for k, q in enumerate(S.get("pillars", []), 1):
                 dim = f"Ø {q['d'] * 100:.0f} cm" if q["tondo"] else f"{q['bx'] * 100:.0f} x {q['by'] * 100:.0f} cm"
                 L.append(f"  Pil.{k:<3} Pilastro {'tondo' if q['tondo'] else 'rettangolare':<14} {dim:<14} (riconosciuto dalla nuvola - verificare)")

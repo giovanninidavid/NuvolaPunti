@@ -143,3 +143,9 @@ PILASTRI
     con la sigla "Pil.1 45x125" o "Pil.2 Ø42"; nell'IFC sono IfcColumn portanti (utili per
     Dolmen); nel LEGGIMI c'è l'elenco. Sono proposte da verificare: arredi alti o materiale
     accatastato fino al soffitto possono sembrare pilastri.
+
+TERRAZZE SCOPERTE
+    Ai piani superiori le superfici pavimentate senza copertura che stanno sopra i vani del
+    piano inferiore diventano "Terrazza scoperta" (layer A-TERRAZZE) con superficie e quota
+    propria: una terrazza su due livelli dà due terrazze. Nell'IFC sono IfcSpace esterni.
+    Al piano terra cortili e strade non vengono considerati.
