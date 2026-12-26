@@ -243,7 +243,8 @@ def genera():
 
     def job():
         log(f"Generazione elaborati in {out_dir}")
-        STATE["files"] = pr.generate(out_dir, outputs=outputs, layers_path=layers, side_names=names)
+        STATE["files"] = pr.generate(out_dir, outputs=outputs, layers_path=layers, side_names=names,
+                                     piani=d.get("piani"))
         log("Completato.")
     return jsonify(ok=run_job(job, "generato"), cartella=out_dir)
 

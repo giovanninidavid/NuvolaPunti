@@ -181,7 +181,22 @@ class Project:
         return out
 
     # ---------- 3. generazione elaborati ----------
-    def generate(self, out_dir, outputs=("piante", "sezioni", "prospetti", "ifc"), layers_path=None, side_names=None):
+    def generate(self, out_dir, outputs=("piante", "sezioni", "prospetti", "ifc"), layers_path=None, side_names=None,
+                 piani=None):
+        """piani: indici dei piani da esportare (None = tutti)."""
+        tutti = self.storeys
+        if piani is not None:
+            scelti = [S for S in tutti if S["index"] in set(int(i) for i in piani)]
+            if not scelti:
+                raise ValueError("Nessun piano selezionato da esportare.")
+            self.storeys = scelti
+            self.log("  piani esportati: " + ", ".join(str(S["index"]) for S in scelti))
+        try:
+            return self._generate(out_dir, outputs, layers_path, side_names)
+        finally:
+            self.storeys = tutti
+
+    def _generate(self, out_dir, outputs, layers_path, side_names):
         os.makedirs(out_dir, exist_ok=True)
         layers = load_layers(layers_path)
         rot = self.angle if (self.prm["coordinate_originali"] and abs(self.angle) > 1e-9) else 0.0

@@ -107,7 +107,7 @@
 <div>
   <div id="viewer">
     <div id="tools">
-      <span class="mute">Piano</span><select id="selPiano" style="width:auto" onchange="drawPreview()"></select>
+      <span class="mute">Piano:</span><span id="tabPiani"></span><select id="selPiano" style="display:none" onchange="drawPreview()"></select>
       <span class="mute" style="margin-left:10px">Sezioni:</span>
       <button onclick="modo('y')" id="bSy">+ orizzontale</button>
       <button onclick="modo('x')" id="bSx">+ verticale</button>
@@ -140,6 +140,8 @@
       <span class="chk"><input type="checkbox" id="oF" checked>Prospetti DXF</span>
       <span class="chk"><input type="checkbox" id="oI" checked>Modello IFC</span>
     </div>
+    <label>Piani da esportare</label>
+    <div class="row" style="flex-wrap:wrap;gap:14px" id="expPiani"></div>
     <span class="chk"><input type="checkbox" id="coord" checked>Disegni nel sistema di coordinate della nuvola (per sovrapporli alla nuvola in CAD)</span>
     <details><summary>Nomi dei prospetti e layer</summary>
       <div class="grid2">
@@ -239,9 +241,17 @@ async function loadResult(){
   });
   $('riepilogo').innerHTML=s;
   const sel=$('selPiano'); sel.innerHTML=''; R.riepilogo.forEach(p=>sel.innerHTML+=`<option value="${p.piano}">Piano ${p.piano}</option>`);
+  $('expPiani').innerHTML=R.riepilogo.map(p=>`<span class="chk"><input type="checkbox" class="expP" value="${p.piano}" checked>Piano ${p.piano} <span class="mute">(pavimento ${p.pavimento>=0?'+':''}${p.pavimento.toFixed(2)})</span></span>`).join('');
+  renderTabs();
   if(!$('out').value) $('out').value=R.cartella_suggerita;
   renderSecList(); drawPreview(true);
 }
+function renderTabs(){
+  if(!R) return;
+  const k=Math.max(0,$('selPiano').selectedIndex);
+  $('tabPiani').innerHTML=R.riepilogo.map((p,i)=>`<button class="${i===k?'pri':''}" style="margin-left:4px" onclick="vediPiano(${i})">Piano ${p.piano} · ${p.pavimento>=0?'+':''}${p.pavimento.toFixed(2)}</button>`).join('');
+}
+function vediPiano(i){ $('selPiano').selectedIndex=i; renderTabs(); drawPreview(); }
 function drawPreview(reload){
   if(!R) return;
   const k=$('selPiano').selectedIndex<0?0:$('selPiano').selectedIndex;
@@ -287,9 +297,11 @@ async function saveSec(){
   const r=await api('/api/sezioni',{sezioni:R.sezioni}); R.sezioni=r.sezioni; renderSecList(); drawPreview();
 }
 async function genera(){
+  const piani=[...document.querySelectorAll('.expP')].filter(c=>c.checked).map(c=>parseInt(c.value));
+  if(!piani.length){ alert('Seleziona almeno un piano da esportare.'); return; }
   const el=[]; if($('oP').checked) el.push('piante'); if($('oS').checked) el.push('sezioni'); if($('oF').checked) el.push('prospetti'); if($('oI').checked) el.push('ifc');
   const nomi={}; ['O','E','S','N'].forEach(k=>{ const v=$('n'+k).value.trim(); if(v) nomi[k]=v; });
-  const r=await api('/api/genera',{cartella:$('out').value, elaborati:el, parametri:params(), nomi_lati:nomi, file_layer:$('layer').value.trim()});
+  const r=await api('/api/genera',{cartella:$('out').value, elaborati:el, piani, parametri:params(), nomi_lati:nomi, file_layer:$('layer').value.trim()});
   if(!r.ok) alert(r.errore||'Elaborazione già in corso'); else { $('genMsg').textContent=''; $('files').innerHTML=''; poll(); }
 }
 async function showFiles(){

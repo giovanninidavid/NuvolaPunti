@@ -46,12 +46,16 @@ Si apre una pagina nel browser con tre passaggi.
       rosso = porte/portefinestre azzurro = finestre      blu = vani   verde = esterni coperti
     A sinistra le quote di pavimento e soffitto di ogni piano: se un piano non è stato
     riconosciuto bene, correggere i valori e premere "Ricalcola con queste quote".
+    Più piani nella stessa nuvola: i pulsanti "Piano 0 · ...", "Piano 1 · ..." sopra la
+    pianta mostrano un piano alla volta.
 
  3  SEZIONI ED ELABORATI
     Le sezioni A-A e B-B sono proposte in automatico. Per aggiungerne:
     "+ orizzontale" o "+ verticale" e poi clic sulla pianta. Si possono spostare
     (valore in metri), invertire il verso di vista o eliminare.
     Scegliere scala, quota di taglio, elaborati e cartella, poi "Genera elaborati".
+    "Piani da esportare": spuntare un piano, l'altro o tutti. Piante, sezioni, prospetti,
+    IFC e abaco contengono solo i piani spuntati.
 
 
 3. COSA SI OTTIENE
