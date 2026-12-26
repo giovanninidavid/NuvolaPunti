@@ -149,3 +149,16 @@ TERRAZZE SCOPERTE
     piano inferiore diventano "Terrazza scoperta" (layer A-TERRAZZE) con superficie e quota
     propria: una terrazza su due livelli dà due terrazze. Nell'IFC sono IfcSpace esterni.
     Al piano terra cortili e strade non vengono considerati.
+
+VISTA 3D E SEZIONI DA CLICCARE
+    Dopo l'analisi, sopra la pianta: "Vista 3D". La nuvola si ruota trascinando, si sposta con
+    il tasto destro (o Maiusc + trascina), si ingrandisce con la rotella.
+    "solo il piano selezionato, senza soffitto" mostra un piano alla volta (scelto con i pulsanti
+    Piano 0, Piano 1...) visto da sopra, come una pianta.
+    Cliccando un punto della nuvola si apre un menu:
+      - Sezione verticale <-> (taglio lungo X) o sezione verticale con taglio lungo Y, che passa
+        per quel punto: compare come piano viola e nell'elenco del passo 3;
+      - Taglio della pianta a questa quota: imposta la quota di taglio delle piante (piano
+        azzurro), vale per tutti i piani.
+    Le sezioni si correggono o si eliminano dall'elenco al passo 3; "Pianta" torna alla vista 2D.
+    (Vista 3D realizzata con three.js, licenza MIT: rilievo/static/vendor/three-LICENSE.txt)

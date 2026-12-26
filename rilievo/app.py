@@ -1,6 +1,7 @@
 """Interfaccia locale: server su 127.0.0.1, si usa dal browser. Nessun dato esce dal computer."""
 import json
 import os
+import numpy as np
 import platform
 import subprocess
 import sys
@@ -258,6 +259,30 @@ def genera():
 @app.get("/api/file")
 def files():
     return jsonify(cartella=STATE["out_dir"], file=STATE["files"])
+
+
+@app.get("/api/nuvola3d")
+def nuvola3d():
+    """Nuvola sfoltita per la vista 3D: int32 n, float32 xyz (relativi a 'origine'), uint8 rgb."""
+    pr = STATE["project"]
+    if pr is None or getattr(pr, "pts", None) is None:
+        return jsonify(ok=False), 404
+    n_max = int(request.args.get("n", 600_000))
+    p = pr.pts
+    idx = np.random.default_rng(0).choice(len(p), n_max, replace=False) if len(p) > n_max else np.arange(len(p))
+    q = p[idx]
+    o = np.floor(q.mean(0))
+    xyz = (q - o).astype(np.float32)
+    if pr.rgb is not None:
+        rgb = pr.rgb[idx].astype(np.uint8)
+    else:  # senza colore: grigio secondo la quota
+        z = q[:, 2]
+        g = (80 + 150 * (z - z.min()) / max(np.ptp(z), 1e-6)).astype(np.uint8)
+        rgb = np.c_[g, g, g]
+    body = np.array([len(q)], np.int32).tobytes() + xyz.tobytes() + rgb.tobytes()
+    resp = app.response_class(body, mimetype="application/octet-stream")
+    resp.headers["X-Origine"] = ",".join(f"{v:.3f}" for v in o)
+    return resp
 
 
 @app.post("/api/salva_nuvola")

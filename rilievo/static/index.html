@@ -119,12 +119,22 @@
   <div id="viewer">
     <div id="tools">
       <span class="mute">Piano:</span><span id="tabPiani"></span><select id="selPiano" style="display:none" onchange="drawPreview()"></select>
+      <button id="b2d" class="pri" style="margin-left:10px" onclick="vista(false)">Pianta</button><button id="b3d" onclick="vista(true)">Vista 3D</button>
       <span class="mute" style="margin-left:10px">Sezioni:</span>
       <button onclick="modo('y')" id="bSy">+ orizzontale</button>
       <button onclick="modo('x')" id="bSx">+ verticale</button>
       <span class="mute" id="hint"></span>
     </div>
-    <div id="cvwrap"><div class="empty" id="empty">Scegli una nuvola e premi <b>&nbsp;Analizza&nbsp;</b>.<br>Qui comparirà la pianta riconosciuta: potrai controllarla e cliccare per posizionare le sezioni.</div><canvas id="cv" style="display:none"></canvas></div>
+    <div id="cvwrap"><div class="empty" id="empty">Scegli una nuvola e premi <b>&nbsp;Analizza&nbsp;</b>.<br>Qui comparirà la pianta riconosciuta: potrai controllarla e cliccare per posizionare le sezioni.</div><canvas id="cv" style="display:none"></canvas>
+      <div id="v3d" style="display:none;position:relative;height:72vh;background:#1d2127">
+        <div id="v3dbar" style="position:absolute;left:8px;top:8px;z-index:2;color:#dde;font-size:12px;background:rgba(0,0,0,.45);padding:6px 8px;border-radius:6px;line-height:1.6">
+          <label style="display:inline;color:#dde"><input type="checkbox" id="solo3d" checked onchange="aggiorna3d()"> solo il piano selezionato, senza soffitto</label><br>
+          Trascina: ruota · tasto destro o Maiusc: sposta · rotella: zoom<br>
+          <b>Clicca un punto</b> per mettere lì una sezione o la quota di taglio
+          <div id="v3dmsg" style="color:#ffd27a"></div>
+        </div>
+        <div id="menu3d" style="display:none;position:absolute;z-index:3;background:#fff;border:1px solid #999;border-radius:8px;padding:6px;box-shadow:0 4px 14px rgba(0,0,0,.35);font-size:13px"></div>
+      </div></div>
     <div class="legend">
       <span><span class="sw" style="background:#3c3c3c"></span>muri misurati</span>
       <span><span class="sw" style="background:#f5a03c"></span>muri presunti</span>
@@ -141,7 +151,7 @@
     <div class="seclist" id="secList"></div>
     <div class="grid2" style="margin-top:10px">
       <div><label>Scala</label><select id="scala"><option value="100">1:100</option><option value="50">1:50</option><option value="200">1:200</option></select></div>
-      <div><label>Quota di taglio della pianta (m dal pavimento)</label><input type="number" step="0.05" id="quota_taglio"></div>
+      <div><label>Quota di taglio della pianta (m dal pavimento)</label><input type="number" step="0.05" id="quota_taglio" oninput="if(window.aggiorna3d) aggiorna3d()"></div>
       <div><label>Quote esterne degli infissi</label><select id="quote_infissi"><option value="interassi">interassi (assi degli infissi)</option><option value="luci">pieni e vuoti (spallette)</option></select></div>
     </div>
     <label>Elaborati</label>
@@ -312,13 +322,22 @@ function renderTabs(){
   const k=Math.max(0,$('selPiano').selectedIndex);
   $('tabPiani').innerHTML=R.riepilogo.map((p,i)=>`<button class="${i===k?'pri':''}" style="margin-left:4px" onclick="vediPiano(${i})">Piano ${p.piano} · ${p.pavimento>=0?'+':''}${p.pavimento.toFixed(2)}</button>`).join('');
 }
-function vediPiano(i){ $('selPiano').selectedIndex=i; renderTabs(); drawPreview(); }
+function vediPiano(i){ $('selPiano').selectedIndex=i; renderTabs(); drawPreview(); if(window.aggiorna3d) aggiorna3d(); }
+let in3d=false;
+function vista(on){
+  in3d=on;
+  $('b3d').classList.toggle('pri',on); $('b2d').classList.toggle('pri',!on);
+  $('bSy').style.display=$('bSx').style.display=on?'none':'';
+  if(on){ if(!R){ in3d=false; alert('Prima analizzare una nuvola.'); vista(false); return; }
+    $('cv').style.display='none'; $('empty').style.display='none'; $('v3d').style.display='block'; mostra3d(); }
+  else { $('v3d').style.display='none'; if(R){ $('cv').style.display='block'; } }
+}
 function drawPreview(reload){
   if(!R) return;
   const k=$('selPiano').selectedIndex<0?0:$('selPiano').selectedIndex;
   const m=R.anteprime[k]; if(!m) return;
   const go=()=>{
-    const cv=$('cv'); $('empty').style.display='none'; cv.style.display='block';
+    const cv=$('cv'); $('empty').style.display='none'; cv.style.display=in3d?'none':'block';
     cv.width=IMG.width; cv.height=IMG.height;
     const g=cv.getContext('2d'); g.drawImage(IMG,0,0);
     R.sezioni.forEach(s=>{
@@ -355,7 +374,7 @@ function renderSecList(){
     : '<span class="mute">Nessuna sezione: usa i pulsanti sopra la pianta.</span>';
 }
 async function saveSec(){
-  const r=await api('/api/sezioni',{sezioni:R.sezioni}); R.sezioni=r.sezioni; renderSecList(); drawPreview();
+  const r=await api('/api/sezioni',{sezioni:R.sezioni}); R.sezioni=r.sezioni; renderSecList(); drawPreview(); if(window.aggiorna3d) aggiorna3d();
 }
 async function genera(){
   const piani=[...document.querySelectorAll('.expP')].filter(c=>c.checked).map(c=>parseInt(c.value));
@@ -373,6 +392,117 @@ async function showFiles(){
 }
 async function esci(){ if(confirm('Chiudere RilievoApp?')){ await api('/api/esci',{}); document.body.innerHTML='<p style="padding:40px">RilievoApp chiusa. Puoi chiudere questa scheda.</p>'; } }
 init();
+</script>
+<script type="module">
+import * as THREE from '/static/vendor/three.module.min.js';
+import {OrbitControls} from '/static/vendor/OrbitControls.js';
+let scene, cam, ren, ctl, pts=null, O=[0,0,0], planes=null, caricata=null, down=null;
+const W=(x,y,z)=>new THREE.Vector3(x-O[0], z-O[2], -(y-O[1]));       // mondo (x,y,z) -> three (x,z,-y)
+const M=v=>[v.x+O[0], -v.z+O[1], v.y+O[2]];
+function init(){
+  const el=document.getElementById('v3d');
+  scene=new THREE.Scene(); scene.background=new THREE.Color(0x1d2127);
+  cam=new THREE.PerspectiveCamera(50, el.clientWidth/el.clientHeight, 0.05, 5000);
+  ren=new THREE.WebGLRenderer({antialias:true}); ren.setPixelRatio(window.devicePixelRatio); ren.localClippingEnabled=true;
+  ren.setSize(el.clientWidth, el.clientHeight); el.appendChild(ren.domElement);
+  ctl=new OrbitControls(cam, ren.domElement); ctl.enableDamping=true;
+  planes=new THREE.Group(); scene.add(planes);
+  new ResizeObserver(()=>{ if(!el.clientWidth) return; cam.aspect=el.clientWidth/el.clientHeight; cam.updateProjectionMatrix(); ren.setSize(el.clientWidth, el.clientHeight); }).observe(el);
+  ren.domElement.addEventListener('pointerdown',e=>{down=[e.clientX,e.clientY]; menu(null);});
+  ren.domElement.addEventListener('pointerup',e=>{ if(down && Math.hypot(e.clientX-down[0],e.clientY-down[1])<4 && e.button===0) clic(e); });
+  (function loop(){ requestAnimationFrame(loop); ctl.update(); ren.render(scene,cam); })();
+}
+window.mostra3d=async function(){
+  if(!ren) init();
+  const key=R.info.file+'|'+R.angolo;
+  if(caricata===key){ aggiorna3d(); return; }
+  msg('Caricamento della nuvola 3D...');
+  const r=await fetch('/api/nuvola3d'); if(!r.ok){ msg('Nuvola non disponibile'); return; }
+  O=r.headers.get('X-Origine').split(',').map(Number);
+  const buf=await r.arrayBuffer(); const n=new Int32Array(buf,0,1)[0];
+  const xyz=new Float32Array(buf,4,n*3), rgb=new Uint8Array(buf,4+n*12,n*3);
+  const pos=new Float32Array(n*3);
+  for(let i=0;i<n;i++){ pos[3*i]=xyz[3*i]; pos[3*i+1]=xyz[3*i+2]; pos[3*i+2]=-xyz[3*i+1]; }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  g.setAttribute('color',new THREE.BufferAttribute(new Uint8Array(rgb),3,true));
+  g.computeBoundingSphere();
+  if(pts){ scene.remove(pts); pts.geometry.dispose(); }
+  pts=new THREE.Points(g,new THREE.PointsMaterial({size:0.035, vertexColors:true}));
+  scene.add(pts); caricata=key;
+  const [x0,y0,x1,y1]=R.limiti, c=W((x0+x1)/2,(y0+y1)/2,R.piani[0].floor), d=Math.max(x1-x0,y1-y0);
+  ctl.target.copy(c); cam.position.copy(c.clone().add(new THREE.Vector3(d*0.6,d*0.7,d*0.9))); cam.lookAt(c);
+  msg(''); aggiorna3d();
+};
+function pianoSel(){ const k=Math.max(0,document.getElementById('selPiano').selectedIndex); return R.riepilogo[k]?R.riepilogo[k].piano:0; }
+function piano(i){ return R.piani[i]; }
+window.aggiorna3d=function(){
+  if(!pts||!R) return;
+  // ritaglio: solo il piano selezionato, senza soffitto, per guardarci dentro
+  const i=pianoSel(), L=piano(i);
+  if(document.getElementById('solo3d').checked && L){
+    const lo=L.floor-0.25, hi=L.ceiling-0.12;
+    pts.material.clippingPlanes=[new THREE.Plane(new THREE.Vector3(0,1,0),-(lo-O[2])), new THREE.Plane(new THREE.Vector3(0,-1,0),hi-O[2])];
+  } else pts.material.clippingPlanes=[];
+  pts.material.needsUpdate=true;
+  while(planes.children.length) planes.remove(planes.children[0]);
+  const zlo=Math.min(...R.piani.map(l=>l.floor))-0.5, zhi=Math.max(...R.piani.map(l=>l.ceiling))+0.5, H=zhi-zlo;
+  R.sezioni.forEach(s=>{
+    const w=(s.hi-s.lo)||10, m=(s.lo+s.hi)/2;
+    const pl=new THREE.Mesh(new THREE.PlaneGeometry(w,H), new THREE.MeshBasicMaterial({color:0xc800c8,transparent:true,opacity:0.22,side:THREE.DoubleSide,depthWrite:false}));
+    if(s.axis==='y'){ pl.position.copy(W(m,s.val,(zlo+zhi)/2)); }
+    else { pl.position.copy(W(s.val,m,(zlo+zhi)/2)); pl.rotation.y=Math.PI/2; }
+    planes.add(pl);
+    const lab=etichetta(s.name+'-'+s.name); lab.position.copy(pl.position).add(new THREE.Vector3(0,H/2+0.4,0)); planes.add(lab);
+  });
+  // quota di taglio della pianta per ogni piano
+  const qt=parseFloat(document.getElementById('quota_taglio').value||R.parametri.quota_taglio||1.2);
+  const [x0,y0,x1,y1]=R.limiti;
+  R.piani.forEach((l,k)=>{
+    if(document.getElementById('solo3d').checked && k!==i) return;
+    const pl=new THREE.Mesh(new THREE.PlaneGeometry(x1-x0+2,y1-y0+2), new THREE.MeshBasicMaterial({color:0x00c8ff,transparent:true,opacity:0.13,side:THREE.DoubleSide,depthWrite:false}));
+    pl.rotation.x=-Math.PI/2; pl.position.copy(W((x0+x1)/2,(y0+y1)/2,l.floor+qt)); planes.add(pl);
+  });
+};
+function etichetta(t){
+  const c=document.createElement('canvas'); c.width=256; c.height=64; const g=c.getContext('2d');
+  g.fillStyle='#c800c8'; g.font='bold 44px sans-serif'; g.textAlign='center'; g.fillText(t,128,48);
+  const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),depthTest:false}));
+  sp.scale.set(2,0.5,1); return sp;
+}
+function clic(e){
+  const r=ren.domElement.getBoundingClientRect();
+  const v=new THREE.Vector2(((e.clientX-r.left)/r.width)*2-1, -((e.clientY-r.top)/r.height)*2+1);
+  const rc=new THREE.Raycaster(); rc.setFromCamera(v,cam);
+  rc.params.Points.threshold=Math.max(0.03, cam.position.distanceTo(ctl.target)/400);
+  const hit=rc.intersectObject(pts).find(h=>!pts.material.clippingPlanes.length || pts.material.clippingPlanes.every(p=>p.distanceToPoint(h.point)>=0));
+  if(!hit){ msg('Nessun punto lì: clicca su una superficie della nuvola'); return; }
+  const [x,y,z]=M(hit.point);
+  const L=R.piani.findIndex(l=>z>=l.floor-0.3 && z<l.ceiling+0.3);
+  menu([e.clientX-r.left, e.clientY-r.top], [
+    [`Sezione verticale ↔ (taglio lungo X, y = ${y.toFixed(2)})`, ()=>nuova('y',y)],
+    [`Sezione verticale ↕ (taglio lungo Y, x = ${x.toFixed(2)})`, ()=>nuova('x',x)],
+    ...(L>=0?[[`Taglio della pianta a questa quota (${(z-R.piani[L].floor).toFixed(2)} m dal pavimento del piano ${L})`, ()=>taglio(z-R.piani[L].floor)]]:[]),
+  ], `punto x ${x.toFixed(2)} · y ${y.toFixed(2)} · quota ${z>=0?'+':''}${z.toFixed(2)}`);
+}
+function menu(at, voci, tit){
+  const m=document.getElementById('menu3d');
+  if(!at){ m.style.display='none'; return; }
+  m.innerHTML=`<div class="mute" style="margin:2px 4px 6px">${tit}</div>`+voci.map((v,i)=>`<div><button style="width:100%;text-align:left;margin:2px 0" data-i="${i}">${v[0]}</button></div>`).join('')+
+    '<div><button style="width:100%;margin-top:4px" data-i="x">Annulla</button></div>';
+  m.style.left=Math.min(at[0],m.parentElement.clientWidth-380)+'px'; m.style.top=at[1]+'px'; m.style.display='block';
+  m.querySelectorAll('button').forEach(b=>b.onclick=ev=>{ ev.stopPropagation(); m.style.display='none'; if(b.dataset.i!=='x') voci[+b.dataset.i][1](); });
+}
+async function nuova(axis,val){
+  const used=R.sezioni.map(s=>s.name); let nm='A'; while(used.includes(nm)) nm=String.fromCharCode(nm.charCodeAt(0)+1);
+  R.sezioni.push({name:nm, axis:axis, val:+val.toFixed(2), look:axis==='y'?1:-1});
+  await saveSec(); msg(`Sezione ${nm}-${nm} aggiunta: la trovi nell'elenco al passo 3`);
+}
+function taglio(q){
+  document.getElementById('quota_taglio').value=q.toFixed(2); aggiorna3d();
+  msg(`Quota di taglio delle piante: ${q.toFixed(2)} m dal pavimento (vale per tutti i piani, si applica con "Genera elaborati")`);
+}
+function msg(t){ document.getElementById('v3dmsg').textContent=t; }
 </script>
 </body>
 </html>
