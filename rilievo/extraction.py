@@ -14,7 +14,7 @@ def _clean(g, min_area=0.02):
     return unary_union([x for x in iter_polys(g) if x.area > min_area])
 
 
-def extract_storey(p, level, top, prm, log=print):
+def extract_storey(p, level, top, prm, log=print, top_ceil=None):
     zf = level["floor"]
     zc_nom = level["ceiling"]
     m = (p[:, 2] > zf - 0.3) & (p[:, 2] < top)
@@ -43,23 +43,40 @@ def extract_storey(p, level, top, prm, log=print):
     lb = (z > zf - 0.1) & (z < zf + 1.2)
     zlow = G.reduce(P[lb][:, :2], P[lb][:, 2], np.minimum, np.inf)
 
-    def find_rooms(band_lo):
-        up = (z > band_lo) & (z < top)
-        Q = P[up]
+    # punti per i soffitti: fino a poco sopra il piano superiore (soffitti di parti più alte, es.
+    # autorimessa con pavimento in rampa e solaio a quote diverse)
+    tc = top if top_ceil is None else max(top, top_ceil)
+    Pc = p[(p[:, 2] > zf + 1.4) & (p[:, 2] < tc)]
+    Pc = Pc[(Pc[:, 0] > lo[0]) & (Pc[:, 0] < hi[0]) & (Pc[:, 1] > lo[1]) & (Pc[:, 1] < hi[1])]
+
+    def find_rooms(band_lo, ext=False):
+        Q = Pc[Pc[:, 2] > band_lo]
+        if not ext:
+            Q = Q[Q[:, 2] < top]
         qi, qj, qok = G.ij(Q[:, :2])
         Q, qi, qj = Q[qok], qi[qok] // f, qj[qok] // f
         Hc, Wc = -(-G.H // f), -(-G.W // f)
         flat = qj * Wc + qi
+        below = Q[:, 2] < top
         zm = np.full(Hc * Wc, -np.inf)
-        np.maximum.at(zm, flat, Q[:, 2])
-        cnt = np.bincount(flat, minlength=Hc * Wc)
+        np.maximum.at(zm, flat[below], Q[below, 2])
+        cnt = np.bincount(flat[below], minlength=Hc * Wc)
         # cella "soffitto" se la maggior parte dei punti sta entro 4 cm dal punto più alto
         # (le pareti hanno punti distribuiti in altezza, i soffitti no)
-        ctop = np.bincount(flat[Q[:, 2] > zm[flat] - 0.04], minlength=Hc * Wc)
-        hc = ((ctop >= 2) & (ctop >= 0.6 * cnt)).reshape(Hc, Wc)
+        ctop = np.bincount(flat[below & (Q[:, 2] > zm[flat] - 0.04)], minlength=Hc * Wc)
+        hmax = (ctop >= 2) & (ctop >= 0.6 * cnt)
+        # oppure: superficie orizzontale più bassa (intradosso), anche se sopra c'è il pavimento del piano
+        # superiore visto dall'alto
+        zn = np.full(Hc * Wc, np.inf)
+        np.minimum.at(zn, flat, Q[:, 2])
+        dz = Q[:, 2] - zn[flat]
+        clo = np.bincount(flat[dz < 0.04], minlength=Hc * Wc)
+        cwin = np.bincount(flat[dz < 0.15], minlength=Hc * Wc)
+        hmin = (clo >= 2) & (clo >= 0.6 * cwin) & ~hmax if ext else np.zeros_like(hmax)
         up2 = lambda a: np.repeat(np.repeat(a, f, 0), f, 1)[:G.H, :G.W]
-        horiz = up2(hc)
-        zceil = np.where(horiz, up2(zm.reshape(Hc, Wc)), np.nan)
+        horiz = up2((hmax | hmin).reshape(Hc, Wc))
+        zc_ = np.where(hmax, zm, zn)
+        zceil = np.where(horiz, up2(zc_.reshape(Hc, Wc)), np.nan)
 
 
         # --- 2. vani: regioni coperte da soffitto, separate da muri e strozzature (porte) ---
@@ -99,6 +116,18 @@ def extract_storey(p, level, top, prm, log=print):
         rooms, horiz, zceil = find_rooms(zf + 1.5)
         if rooms:
             log("  soffitto non piano (falde o sottotetto): vani cercati da 1.50 m sopra il pavimento")
+    if top_ceil is not None and top_ceil > top:
+        # secondo passaggio: soffitti più alti del piano superiore o sotto il suo pavimento (solai a quote
+        # diverse, rampe); si aggiungono solo i vani nuovi, quelli già trovati restano come sono
+        bl = max(zf + 1.9, zc_nom - prm.get("ceil_band", 0.40))
+        r2, h2, zc2 = find_rooms(bl, ext=True)
+        U0 = unary_union([r["poly"] for r in rooms]) if rooms else Polygon()
+        nuovi = [r for r in r2 if r["poly"].intersection(U0).area < 0.2 * r["poly"].area]
+        if nuovi:
+            rooms += nuovi
+            horiz = horiz | h2 if horiz is not None else h2
+            zceil = np.where(np.isfinite(zceil), zceil, zc2) if zceil is not None else zc2
+            log(f"  {len(nuovi)} vani con soffitto a quota diversa (solaio sfalsato)")
     if not rooms:
         raise ValueError("Nessun vano riconosciuto: la nuvola contiene i soffitti?")
     log(f"  vani riconosciuti: {len(rooms)}")
@@ -345,7 +374,7 @@ def find_pillars(P, zf, zc, rooms, walls, known=None, res=0.03, nb=6):
         if walls is not None and not walls.is_empty:
             fa = shape.intersection(walls).area / shape.area
             fk = shape.intersection(known).area / shape.area if known is not None and not known.is_empty else 0
-            if not tondo and (fk > 0.5 or (fa > 0.5 and min(bx, by) < 0.30)):
+            if not tondo and max(fa, fk) > 0.5 and min(bx, by) < 0.30:
                 continue
         out.append(dict(x=cx, y=cy, tondo=tondo, d=round(d, 2) if tondo else None, bx=round(bx, 2), by=round(by, 2), poly=shape))
     return out

@@ -127,7 +127,8 @@ class Project:
             top = self.levels[i + 1]["floor"] - 0.05 if i + 1 < n else L["ceiling"] + 4.0
             self.log(f"Piano {i}:")
             try:
-                S = extract_storey(self.pts, L, top, prm, log=self.log)
+                S = extract_storey(self.pts, L, top, prm, log=self.log,
+                                   top_ceil=(self.levels[i + 1]["floor"] + 0.40) if i + 1 < n else None)
                 S["index"] = i
                 classify(S)
                 S["terraces"] = []
